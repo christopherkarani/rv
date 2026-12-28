@@ -92,7 +92,7 @@ fn git_rm(args: &[Word]) -> Vec<Touch> {
     else {
         return Vec::new();
     };
-    if git.has_long("cached", 2) || git.has(&["n", "dry-run"]) {
+    if git.has_long("cached", 2) || git.has(&["n", "dry-run"]) && !git.has(&["no-dry-run"]) {
         return Vec::new();
     }
     let place = |word: &Word| match git.value(&["C"]) {

@@ -236,6 +236,7 @@ impl Reader {
         let mut joint = first;
         for ast::CompoundListItem(and_or, separator) in &list.0 {
             let beside = self.beside;
+            let before = self.scope.clone();
             self.beside |= matches!(separator, ast::SeparatorOperator::Async);
             self.pipeline(&and_or.first, joint);
             if !and_or.additional.is_empty() {
@@ -243,14 +244,21 @@ impl Reader {
                     for more in &and_or.additional {
                         match more {
                             ast::AndOr::And(p) => reader.pipeline(p, Joint::And),
-                            ast::AndOr::Or(p) => reader.pipeline(p, Joint::Or),
+                            ast::AndOr::Or(p) => {
+                                // What stands in front of `||` may have ended early.
+                                reader.scope.same_home(&before);
+                                reader.pipeline(p, Joint::Or);
+                            }
                         }
                     }
                 });
             }
             self.beside = beside;
             joint = match separator {
-                ast::SeparatorOperator::Async => Joint::Background,
+                ast::SeparatorOperator::Async => {
+                    self.scope.same_home(&before);
+                    Joint::Background
+                }
                 ast::SeparatorOperator::Sequence => Joint::Then,
             };
         }
@@ -336,8 +344,10 @@ impl Reader {
                         self.list(&clause.body.list, joint);
                     }
                 } else {
+                    let before = self.scope.clone();
                     self.scope.set(&clause.variable_name, None);
                     self.list(&clause.body.list, joint);
+                    self.scope.same_home(&before);
                 }
             }
             C::CaseClause(clause) => {
@@ -365,7 +375,11 @@ impl Reader {
                 self.list(&clause.0, joint);
                 self.maybe(|reader| reader.list(&clause.1.list, Joint::Then));
             }
-            C::ArithmeticForClause(clause) => self.list(&clause.body.list, joint),
+            C::ArithmeticForClause(clause) => {
+                let before = self.scope.clone();
+                self.list(&clause.body.list, joint);
+                self.scope.same_home(&before);
+            }
             C::Coprocess(coprocess) => self.command(&coprocess.body, joint),
             C::Arithmetic(sum) => self.substituted_in(&sum.expr.value),
             C::ExtendedTest(test) => self.substituted_in(&test.to_string()),
@@ -586,6 +600,7 @@ impl Reader {
         peeled.assigns.splice(0..0, assigns);
         peeled.scripts.extend(self.scope.git_alias(&peeled.words));
         let under = [self.under.as_slice(), &peeled.under].concat();
+        let own_home = programs::keeps_home(&peeled.words, &peeled.under);
         if peeled.words.first().is_some_and(|w| !w.exact && w.text.contains('$')) {
             self.unread(Unread::ProgramName);
         }
@@ -597,6 +612,9 @@ impl Reader {
         let first = self.reading.sets.len();
         let scope = self.scope.clone();
         self.scope.news.clone_from(&peeled.assigns);
+        if !own_home {
+            self.scope.real_home();
+        }
         if let Some(dir) = &peeled.dir {
             self.scope.dir = dir.exact.then(|| self.scope.moved(&dir.text)).flatten();
         }
@@ -631,6 +649,7 @@ impl Reader {
         // one too many: `never run git push --force` is a sentence.
         let known = known && !self.guessing;
         if known && code.is_none() && called.is_none() {
+            self.scope.real_home();
             for (text, asked) in programs::may_run(&peeled.words) {
                 self.guess(text, asked);
             }

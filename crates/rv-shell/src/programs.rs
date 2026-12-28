@@ -206,6 +206,18 @@ pub(crate) fn may_start(words: &[Word], known: fn(&str) -> bool) -> Option<Vec<W
     args.get(at..).filter(|command| command.len() > 1).map(<[Word]>::to_vec)
 }
 
+/// Whether the text that a program is given to run has the HOME that was set
+/// before it. `ssh`, `sudo -i`, `su`, `env -i` and a container bring their own.
+pub(crate) fn keeps_home(words: &[Word], under: &[String]) -> bool {
+    const KEEP: [&str; 11] = [
+        "timeout", "gtimeout", "time", "nice", "nohup", "setsid", "stdbuf", "command", "builtin",
+        "exec", "xargs",
+    ];
+    let program = words.first().map_or("", |w| w.text.rsplit('/').next().unwrap_or(""));
+    !matches!(program, "su" | "runuser" | "at" | "batch")
+        && under.iter().all(|wrapper| KEEP.contains(&&**wrapper))
+}
+
 /// Whether a command goes on as a sentence does: `git push --force on main is
 /// off now`, `git reset --hard, then restored`.
 pub(crate) fn is_prose(run: &Run) -> bool {

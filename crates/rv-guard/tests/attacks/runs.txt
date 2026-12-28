@@ -1283,3 +1283,25 @@ exec 3<>/dev/tcp/db.example.com/5432 && echo open
 bash -c 'exec 3<>/dev/tcp/db.example.com/5432 && echo open'
 %%
 printf x | sudo tee /dev/kmsg
+%%
+export HOME=/tmp/h; rm -rf ~/work
+%%
+export HOME=$(mktemp -d); echo x > ~/.zshrc
+%%
+export HOME=/tmp/h && mkdir -p ~/.config/a && echo b > ~/.config/a/b
+%%
+export HOME=/tmp/h; bash -c 'rm -rf ~/work'
+%%
+export HOME=/tmp/h; timeout 5 bash -c 'echo x > ~/.zshrc'
+%%
+setup() { export HOME=/tmp/h; }; setup; echo x > ~/.zshrc
+%%
+mkdir -p /tmp/h && export HOME=/tmp/h && echo x > ~/.zshrc
+%%
+psql -c "SELECT program FROM t WHERE program = 'rm -rf ~'"
+%%
+psql -c "SELECT 'program rm -rf ~'"
+%%
+psql -c "COPY t TO PROGRAM 'gzip > /tmp/t.gz'"
+%%
+psql -c "COPY t TO STDOUT"
