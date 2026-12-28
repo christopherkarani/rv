@@ -24,9 +24,9 @@ says how it is built, what it does not protect against
 [not proven yet](ARCHITECTURE.md#what-is-not-proven-yet).
 
 The rv to install today is 0.3.3, which is written in Swift:
-`curl -fsSL https://rykanv.com/install | sh`. Its code is on the branch
-[swift](https://github.com/christopherkarani/rv/tree/swift). Both are called
-`rv`, so take that one off before you try this one.
+`curl -fsSL https://rykanv.com/install | sh`. Its code is at
+[christopherkarani/rykanv](https://github.com/christopherkarani/rykanv). Both are
+called `rv`, so take that one off before you try this one.
 
 ## Build it
 

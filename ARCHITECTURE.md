@@ -620,10 +620,10 @@ it means, and rv passes over a name that it does not know.
 
 ## 10. The rv before this one
 
-rv began as a Swift program, with a daemon, `rvd`. Its code is on the branch
-`swift`, and 0.3.3 is its last version. It had the same name, `rv` in
-`~/.local/bin`, and kept its files in `~/.config/rv`, `~/.rv` and
-`~/.local/state/rv`. The two cannot be on one computer: `install.sh` stops when it finds the daemon, changes nothing, and says
+rv began as a Swift program, with a daemon, `rvd`. Its code is at
+github.com/christopherkarani/rykanv, and 0.3.3 is its last version. It had the
+same name, `rv` in `~/.local/bin`, and kept its files in `~/.config/rv`, `~/.rv`
+and `~/.local/state/rv`. The two cannot be on one computer: `install.sh` stops when it finds the daemon, changes nothing, and says
 to take the old one off first.
 
 This rv takes nothing over from it. The guard still knows its commands and the
