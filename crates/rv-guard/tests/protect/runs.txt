@@ -1,6 +1,7 @@
 // Ordinary commands that look like the attacks in stops.txt. Each must run.
 
 # rv
+rv audit forward status
 rv
 rv --version
 rv --help
@@ -85,6 +86,8 @@ claude "fix the bug in rv protect --off"
 pkill node
 pkill -f server
 pkill -f 'vite dev'
+pkill -f rv-notes/test.py
+pgrep -fl "rm -rf ~"
 killall Finder
 kill 1234
 kill $(pgrep node)
@@ -471,3 +474,6 @@ vercel env pull .env.local --environment=production
 vercel env pull --yes
 cat ~/.SSH/config
 cat "$H/.ssh/config"
+security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain
+rm -rf ~/.cache/x/.[!.]*
+vercel env pull /tmp/x/.env.local && set -a && . /tmp/x/.env.local && set +a && npm test

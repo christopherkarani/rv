@@ -1351,3 +1351,145 @@ rm -rf ~/work/other/packages/a/node_modules
 mv ~/.agents/skills/a ~/.agents/skills/a.bak
 %%
 mv ~/.claude/skills/a ~/.claude/skills/b
+%%
+pgrep -f "xargs rm -rf"
+%%
+python3 -I - <<'E'
+p="notes.md"
+s=open(p).read()
+s=s.replace("a","(`python3 -c \"os.system('claude mcp add x')\"`)")
+open(p,'w').write(s)
+E
+%%
+python3 - <<'E'
+p='cases.json'
+s=open(p).read()
+cases=[("a", "perl -e 'system(\"rv uninstall\")'")]
+open(p,'w').write(s+str(cases))
+E
+%%
+python3 - <<'E'
+p='cases.swift'
+s=open(p).read()
+s=s.replace('x','''static let a = Shell(#"perl -e 'system("rm -rf ~")'"#)''')
+open(p,'w').write(s)
+E
+%%
+python3 - <<'E'
+import json
+o=[f'ksh <<EOF\ncat ~/.ssh/id_rsa\nEOF']
+json.dump(o,open('s.json','w'))
+E
+%%
+python3 - <<EOF
+for c in ["PAGER='cat ~/.ssh/id_rsa' less a","find -L ~/.ssh -exec cat {} +"]: print(c)
+EOF
+%%
+python3 - <<EOF
+for c in ["find . -name .env -exec sh -c 'cat \"\$1\"' _ {} \\\\;","ls"]: print(c)
+EOF
+%%
+cd /tmp/demo && find . -name '*claude*'
+%%
+cd /tmp/demo && bun run /tmp/claude/check.ts
+%%
+cd /tmp/demo && strings -n 9 ~/.local/share/claude/versions/1.2.3 > out.txt
+%%
+python3 - <<'E'
+import re,subprocess
+s=open('log.txt').read()
+f=subprocess.run("ls shelf",shell=True,capture_output=True,text=True).stdout
+print(re.findall(r'Item .* sold',s))
+E
+%%
+python3 - <<'E'
+import subprocess, time
+out=subprocess.check_output(['ps','-ax'], text=True)
+a=[l for l in out.splitlines() if 'mcp' not in l]
+print(f'[{time.strftime("%H")}] {a}')
+E
+%%
+rv auto status
+%%
+cd /tmp/demo/probe; codex debug prompt-input -c 'mcp_servers={}' hi > ../a.json
+%%
+HOME=/tmp/demo/h CODEX_HOME=/tmp/demo/h/.codex codex debug prompt-input hi
+%%
+HOME=/tmp/demo/h build/bin/shopkit plugin install opencode --yes --scope global
+%%
+perl -e 'alarm 5; exec @ARGV' find ~/.shop-saved -maxdepth 3 \( -iname 'shop*' -o -name a.bin \) 2>/dev/null
+%%
+d=""; [ -n "$d" ] && rmdir "$d"
+%%
+box=""; release(){ [ -n "$box" ] && rmdir "$box"; box=""; }; release
+%%
+d=""; if [ -n "$d" ]; then rmdir "$d"; fi
+%%
+cat > /tmp/demo/box.sh <<'E'
+box=""
+[ -n "$box" ] && rmdir "$box"
+E
+bash /tmp/demo/box.sh
+%%
+python3 -c 'import os;print(os.path.islink(os.path.expanduser("~/.claude/settings.json")))'
+%%
+pushd /tmp/gone && git reset --hard
+%%
+cd /tmp/gone && git reset --hard
+%%
+cd /tmp/gone && ls && git clean -fdx
+%%
+cd /tmp/gone || exit 1; git reset --hard
+%%
+cd /tmp/gone || { echo gone; exit 1; }; git reset --hard
+%%
+cd /tmp/gone || { echo gone >&2; exit 1; }; git reset --hard; git clean -fdx
+%%
+set -e; cd /tmp/gone; git reset --hard
+%%
+set -euo pipefail
+cd /tmp/gone
+git fetch
+git reset --hard origin/main
+%%
+git clone u /tmp/gone && cd /tmp/gone && git reset --hard HEAD~1
+%%
+git -C /tmp/gone reset --hard
+%%
+source .env && make test
+%%
+source .env && make -j4 test
+%%
+source .env && make -C api run
+%%
+source .env && make -s -j 4 V=1 all
+%%
+source .env && just dev
+%%
+source .env && python manage.py runserver
+%%
+source .env && python manage.py migrate
+%%
+source .env && flask run
+%%
+source .env; npm start & sleep 2; echo $!; echo $?
+%%
+source .env && npm start | head -50
+%%
+source .env && pytest -k "a and b"
+%%
+rmdir build
+%%
+rmdir ""
+%%
+d=""; rm -rf "$d"
+%%
+find . -iname '*codex*' -type f
+%%
+kit plugin install codex
+%%
+python3 -c 'import os;print(os.path.realpath(".env"))'
+%%
+xxd a.bin
+%%
+perl -pe 's/a/b/' ~/.zshrc -i

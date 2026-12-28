@@ -94,7 +94,11 @@ pub(super) fn find(name: &Name, takes_all: bool) -> Option<&'static KeyFile> {
         Kind::Name => name.readings().any(|parts| parts.last().is_some_and(|p| is(p, row.path))),
         Kind::EnvVariant => name.readings().any(|parts| parts.last().is_some_and(|p| variant(p))),
         Kind::Home => {
-            name.in_any(row.path) == Some(Fit::Inside) || takes_all && is_on_the_way(name, row.path)
+            // A Mac's own certificates, which everybody has.
+            let is_apples = |parts: &[String]| parts.first().is_some_and(|p| p == "system");
+            let is_inside = name.in_any(row.path) == Some(Fit::Inside)
+                && !(row.path == "library/keychains" && name.readings().all(is_apples));
+            is_inside || takes_all && is_on_the_way(name, row.path)
         }
     })
 }

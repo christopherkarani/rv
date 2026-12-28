@@ -56,7 +56,24 @@ const VERBS: [(&str, &[&str]); 14] = [
     ("prisma", &["generate", "validate"]),
 ];
 /// Names that a script or a target has when it prints what is set.
-const PRINTS: [&str; 6] = ["env", "printenv", "config", "secrets", "debug", "vars"];
+const PRINTS: [&str; 14] = [
+    "env",
+    "printenv",
+    "config",
+    "secrets",
+    "debug",
+    "vars",
+    "environ",
+    "print",
+    "properties",
+    "diffsettings", // and what opens a prompt, or runs a text:
+    "shell",
+    "shell_plus",
+    "console",
+    "repl",
+];
+/// How a program in another language reads what is set.
+const READS_ENV: [&str; 5] = ["os.environ", "getenv", "process.env", "ENV[", "/environ"];
 /// Options with which a program is told which file of keys to load.
 const NAMES_KEYS: [&str; 6] =
     ["--env", "--env-file", "--envfile", "--env-path", "--dotenv", "--dotenv-path"];
@@ -109,6 +126,9 @@ fn starts_words(words: &[Word]) -> bool {
     if !program.exact || words.any(|(at, word)| prints(&word.text) && !is_file_of_keys(at)) {
         return false;
     }
+    if args.iter().any(|word| READS_ENV.iter().any(|read| word.text.contains(read))) {
+        return false;
+    }
     // The reader also looks at `python manage.py x` as `manage.py x`.
     if (is_path || is_file(name)) && !is_installed {
         return !prints(name);
@@ -129,12 +149,35 @@ fn starts_words(words: &[Word]) -> bool {
             plain.next().is_some_and(|script| !script.is_empty())
         }
         ("bun", file) if is_file(file) => true,
-        ("make" | "just" | "task", _) => true,
+        ("make" | "just" | "task", _) => builds_quietly(args),
         ("docker" | "podman", "compose") => {
             plain.next().is_some_and(|verb| matches!(verb, "up" | "build" | "down" | "restart"))
         }
         _ => VERBS.iter().any(|(tool, verbs)| *tool == name && verbs.contains(&first)),
     }
+}
+
+/// `make -j4 test`, and not `make -p`, `make --eval='…'` or
+/// `just --evaluate`, which print what is set or run a text.
+fn builds_quietly(args: &[Word]) -> bool {
+    const LONG: [&str; 6] =
+        ["--silent", "--quiet", "--keep-going", "--always-make", "--no-print-directory", "--jobs"];
+    args.iter().all(|word| {
+        let text = word.text.as_str();
+        // `make -f <(echo 'x:;env')`
+        if word.source.contains("<(") {
+            return false;
+        }
+        let name = text.split('=').next().unwrap_or(text);
+        if text.starts_with("--") {
+            return text == "--" || LONG.contains(&name);
+        }
+        let is_plain = || {
+            let letters = text.trim_start_matches('-');
+            letters.chars().all(|c| "jskBCfw".contains(c) || c.is_ascii_digit())
+        };
+        if text.starts_with('-') { is_plain() } else { !text.contains([' ', '$', '`', ':']) }
+    })
 }
 
 fn is_file(word: &str) -> bool {
@@ -221,10 +264,20 @@ fn is_quiet(run: &Run) -> bool {
         }
         all
     };
+    // It writes the keys into a file and prints their names at most.
+    let fetches = || {
+        let mut words = run.args().iter().map(|word| word.text.as_str());
+        let is_file = |word: &str| !word.starts_with("/dev/");
+        matches!(run.program(), "vercel" | "vc")
+            && words.next() == Some("env")
+            && words.next() == Some("pull")
+            && words.all(is_file)
+    };
     run.under.iter().all(|wrapper| AROUND.contains(&&**wrapper))
         && !run.is_function
         && (QUIET.contains(&run.program())
             || run.program() == "set" && is_calm()
+            || fetches()
             || matches!(run.program(), "source" | ".") && run.args().len() == 1)
 }
 
@@ -237,11 +290,20 @@ fn names_no_key(run: &Run) -> bool {
 
 /// Whether a word names no variable that could hold a key.
 fn tells_no_key(word: &Word) -> bool {
+    // `head /proc/self/environ`
+    if word.text.starts_with("/proc") || word.text.contains("/environ") {
+        return false;
+    }
     const HARMLESS: [&str; 8] = ["?", "!", "PORT", "HOST", "PWD", "HOME", "TMPDIR", "NODE_ENV"];
     let mut parts = word.source.split('$');
     parts.next();
     parts.all(|part| {
-        let part = part.strip_prefix('{').unwrap_or(part);
+        let named = part.strip_prefix('{');
+        if named.is_some_and(|name| name.starts_with('!')) {
+            // `${!X}` is the variable that X names.
+            return false;
+        }
+        let part = named.unwrap_or(part);
         let end = part.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(part.len());
         let name = part.get(..end.max(1).min(part.len())).unwrap_or("");
         HARMLESS.contains(&name)

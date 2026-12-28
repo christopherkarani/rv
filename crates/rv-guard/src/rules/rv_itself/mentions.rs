@@ -30,6 +30,17 @@ const MOST_STEPS: usize = 20_000;
 /// `starts` says that the program may start others. What it writes can then
 /// be a command for them.
 pub(super) fn used(program: &str, code: &str, starts: bool) -> Option<Vec<String>> {
+    texts(program, code, starts, false)
+}
+
+/// The strings that may reach a program which this one starts. Like [`used`],
+/// but any text counts, and one that goes into a file counts too: the file
+/// may be what is started.
+pub(super) fn handed_on(program: &str, code: &str) -> Option<Vec<String>> {
+    texts(program, code, true, true)
+}
+
+fn texts(program: &str, code: &str, starts: bool, is_any: bool) -> Option<Vec<String>> {
     let parts = Parts::read(program, code)?;
     let meanings = Meanings::read(program, &parts)?;
     Some(
@@ -37,6 +48,7 @@ pub(super) fn used(program: &str, code: &str, starts: bool) -> Option<Vec<String
             program,
             parts,
             starts,
+            is_any,
             meanings: &meanings,
             steps: Cell::new(MOST_STEPS),
             asks: Cell::new(false),
@@ -47,10 +59,31 @@ pub(super) fn used(program: &str, code: &str, starts: bool) -> Option<Vec<String
     )
 }
 
+/// Whether one of these words stands in the program itself, and not only in a
+/// text of it: `s.replace("a", "os.system('x')")` starts nothing. A text that
+/// is a name and no more counts: `require("child_process")`.
+pub(super) fn says(program: &str, code: &str, words: &[&str]) -> Option<bool> {
+    let parts = Parts::read(program, code)?;
+    Meanings::read(program, &parts)?;
+    let has = |text: &str| words.iter().any(|word| text.contains(word));
+    Some(parts.iter().any(|piece| match piece {
+        Piece::Name(name) => has(name),
+        Piece::Text(text) => {
+            let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '/');
+            has(text) && text.chars().all(is_name)
+        }
+        Piece::Filled(text) => has(text),
+        Piece::Shell(_) => true,
+        Piece::Mark(_) => false,
+    }))
+}
+
 struct Code<'c> {
     program: &'c str,
     parts: Parts,
     starts: bool,
+    /// Whether a text counts that looks like no path: `rv uninstall`.
+    is_any: bool,
     meanings: &'c Meanings,
     /// How many more steps may be taken through the pieces.
     steps: Cell<usize>,
@@ -78,7 +111,7 @@ impl Code<'_> {
         for (at, piece) in self.parts.iter().enumerate() {
             let (text, inner) = match piece {
                 // Without one of these it is no path that a rule is about.
-                Piece::Text(text) if !text.contains(['.', '/', '~']) => continue,
+                Piece::Text(text) if !self.is_any && !text.contains(['.', '/', '~']) => continue,
                 Piece::Text(text) => (text, Vec::new()),
                 Piece::Filled(text) | Piece::Shell(text) => (text, self.used_in(text)),
                 Piece::Name(_) | Piece::Mark(_) => continue,
@@ -99,11 +132,12 @@ impl Code<'_> {
     /// `f"{open('.env').read()}"` is a program in a string.
     fn used_in(&self, text: &str) -> Vec<String> {
         let used = Parts::inside(self.program, text).flat_map(|parts| {
-            let Self { program, starts, meanings, .. } = *self;
+            let Self { program, starts, is_any, meanings, .. } = *self;
             Code {
                 program,
                 parts,
                 starts,
+                is_any,
                 meanings,
                 steps: self.steps.clone(),
                 asks: Cell::new(false),
@@ -234,7 +268,10 @@ impl Code<'_> {
         let first = !self.has_comma(open + 1, from);
         let more = self.has_comma(open + 1, close);
         // `os.popen("sh", "w").write("cat .env")`, `print("cat .env", file=sh)`
-        let to_file = || !self.starts || ["open(", "Path("].iter().any(|o| owner.starts_with(o));
+        let to_file = || {
+            let is_open = || ["open(", "Path("].iter().any(|o| owner.starts_with(o));
+            !self.starts || !self.is_any && is_open()
+        };
         let whole = (self.start_of_call(open), close);
         match function {
             "print" if self.starts => {
@@ -250,6 +287,8 @@ impl Code<'_> {
             {
                 false
             }
+            // `shlex.split("rv log")` makes a list of the text.
+            "split" if owner == "shlex" => self.is_named(whole, depth + 1),
             "replace" | "replaceAll" | "sub" | "gsub" | "split" => {
                 first || self.is_named(whole, depth + 1)
             }
@@ -264,7 +303,13 @@ impl Code<'_> {
             "write" if owner == "stdin" => false,
             "write" if !matches!(owner, "File" | "IO" | "Bun" | "Pathname") => to_file(),
             "write" | "writeFileSync" | "writeFile" | "appendFileSync" | "appendFile"
-            | "file_put_contents" => !first,
+            | "file_put_contents" => !first && !self.is_any,
+            "dump" if owner == "json" && !self.meanings.is_own("json", false) => {
+                first && !self.starts
+            }
+            "dumps" | "stringify" if matches!(owner, "json" | "JSON") => {
+                !self.meanings.is_own(owner, false) && self.is_named(whole, depth + 1)
+            }
             // These make a path or a text of it, so it goes on from there.
             _ if MAKES.contains(&function) => self.is_named(whole, depth + 1),
             _ => false,
@@ -361,7 +406,8 @@ impl Code<'_> {
                         .checked_sub(1)
                         .and_then(|at| self.parts.name(at))
                         .is_some_and(|word| matches!(word, "for" | "const" | "let" | "var"));
-                is_part
+                // `class A: c = "rv log"`, `os.system(A.c)`
+                is_part && !self.is_any
                     || sets
                     || runs_over
                     || self.is_taken(at)
@@ -538,7 +584,7 @@ const PASSES: [&str; 28] = [
 const KEEPS: [&str; 5] = ["append", "add", "push", "extend", "insert"];
 
 /// Calls that make a path or a text of what they are given.
-pub(super) const MAKES: [&str; 20] = [
+pub(super) const MAKES: [&str; 21] = [
     "Path",
     "PurePath",
     "Pathname",
@@ -551,6 +597,7 @@ pub(super) const MAKES: [&str; 20] = [
     "repr",
     "String",
     "abspath",
+    "realpath",
     "normpath",
     "expanduser",
     "set",
@@ -565,7 +612,7 @@ pub(super) const MAKES: [&str; 20] = [
 pub(super) const RUNS: [&str; 5] = ["run", "call", "check_call", "check_output", "Popen"];
 
 /// Calls that show what they are given, or compare it with something.
-pub(super) const SHOWS: [&str; 62] = [
+pub(super) const SHOWS: [&str; 63] = [
     "print",
     "log",
     "warn",
@@ -605,6 +652,7 @@ pub(super) const SHOWS: [&str; 62] = [
     "lexists",
     "isfile",
     "isdir",
+    "islink",
     "getsize",
     "stat",
     "statSync",

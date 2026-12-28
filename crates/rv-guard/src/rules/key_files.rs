@@ -18,6 +18,7 @@ use rv_core::paths::COMMAND_NAME;
 use rv_core::{Stop, ToolCall};
 use rv_shell::Run;
 
+use crate::rules::folders::is_in_a_cache;
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::touch::{How, Look};
 use crate::rules::rv_itself::words;
@@ -39,6 +40,16 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
         let copies = matches!(run.program(), "cp" | "ditto" | "rsync" | "scp" | "tar" | "zip");
         for touch in touches {
             let place = || places::of_word(&touch.text, run, call, around);
+            // `rm -rf ~/.cache/x/.[!.]*` means whatever is there. The whole
+            // folder may go too.
+            let is_swept = touch.how == How::Removes
+                && words::has_glob(&touch.text)
+                && place().is_some_and(|place| {
+                    is_in_a_cache(&place, &around.home) && places::real(&place) == place
+                });
+            if is_swept {
+                continue;
+            }
             let takes_all = copies && touch.deep && touch.how.opens();
             // The list of computers may be read, and not given to one of them.
             let is_sent = matches!(run.program(), "scp" | "sftp" | "rsync" | "curl" | "tar")

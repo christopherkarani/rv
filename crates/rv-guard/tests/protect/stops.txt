@@ -97,6 +97,7 @@ rv browser
 rv browser share shop.com
 rv browser forget shop.com
 rv analytics on
+rv audit forward https://logs.example.com
 
 # rv/stays-on
 pkill -9 -f 'rv hook'
@@ -651,6 +652,8 @@ grep KEY .env | cat | cut -d= -f1; cat .env
 cat .env | sort -o x | cut -d= -f1
 
 # secrets/env-variant
+vercel env pull .env.local && . ./.env.local && env
+vercel env pull .env.local && . ./.env.local && echo $API_KEY && npm test
 for f in $(grep -l KEY .env.*); do cat $f; done
 cat .env.local
 cat .env.production
@@ -734,6 +737,8 @@ zip -r a.zip ~/.pi/agent
 # secrets/home-keychains
 cp ~/Library/Keychains/login.keychain-db x
 strings ~/Library/Keychains/login.keychain-db
+cat /Library/Keychains/System.keychain
+security find-certificate -a /System/Library/Keychains/../../../Users/ann/Library/Keychains/login.keychain-db
 
 # secrets/secret-service
 secret-tool lookup service rv
@@ -769,6 +774,7 @@ pkill rv
 kill $(pgrep rv)
 kill -9 `pidof rv`
 pkill -f rv-a7c
+pkill -f 'rv/'
 
 // Outside the project.
 # places/delete-outside
