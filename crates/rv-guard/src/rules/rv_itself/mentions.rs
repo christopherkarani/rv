@@ -194,8 +194,27 @@ impl Code<'_> {
                 before(1).is_some_and(|at| at == open) && !self.called(open).ends_with("Dir")
             }
             Some('{') if self.is_block(open) => self.is_kept((from, to), depth),
+            Some('[') if self.is_git((open, close)) => true,
             _ => self.is_named((open, close), depth + 1),
         }
+    }
+
+    /// `subprocess.run(["git", "check-ignore", ".env"])`: the reader hands
+    /// this on as a command of its own, and the rules look at it there.
+    fn is_git(&self, (open, close): Span) -> bool {
+        let mut inside = open + 1..close;
+        let is_plain = inside
+            .all(|at| matches!(self.parts.get(at), Some(Piece::Text(_) | Piece::Mark(',' | '\n'))));
+        let is_git =
+            matches!(self.parts.get(open + 1), Some(Piece::Text(program)) if program == "git");
+        let around = open.checked_sub(1).filter(|at| self.parts.mark(*at) == Some('('));
+        let called = around.map(|at| self.called(at)).unwrap_or_default();
+        let starts = called.strip_prefix("subprocess.").is_some_and(|function| {
+            RUNS.contains(&function) && !self.meanings.is_own(function, true)
+        });
+        // `executable="cat"` starts something else under that name.
+        let is_told = (0..self.parts.len()).any(|at| self.parts.name(at) == Some("executable"));
+        is_plain && is_git && starts && !is_told && !self.meanings.is_own("subprocess", false)
     }
 
     /// An argument in the bracket that opens at `open`.
@@ -541,6 +560,9 @@ pub(super) const MAKES: [&str; 20] = [
     "tuple",
     "sorted",
 ];
+
+/// What starts another program: `subprocess.run([…])`.
+pub(super) const RUNS: [&str; 5] = ["run", "call", "check_call", "check_output", "Popen"];
 
 /// Calls that show what they are given, or compare it with something.
 pub(super) const SHOWS: [&str; 62] = [

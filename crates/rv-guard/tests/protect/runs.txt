@@ -374,6 +374,8 @@ mkdir -p out/bin && mv rv out/bin/rv
 
 // The name stands in the program, and nothing opens the file.
 # a key file that is only named
+python3 -c 'import subprocess; subprocess.run(["git", "check-ignore", ".env"])'
+python3 -c 'import subprocess; print(subprocess.check_output(["git", "ls-files", ".env"], text=True))'
 python3 -c "print('.env' in open('.gitignore').read())"
 python3 -c "import os; print([f for f in os.listdir('.') if f != '.env'])"
 python3 -c "import os; print(os.path.exists('.env'))"

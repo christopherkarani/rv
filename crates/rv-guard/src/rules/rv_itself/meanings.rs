@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use rv_shell::Piece;
 
-use super::mentions::{MAKES, SHOWS};
+use super::mentions::{MAKES, RUNS, SHOWS};
 use super::parts::Parts;
 
 /// With these a program gets at its names by a text, or gives them another
@@ -78,7 +78,9 @@ impl Meanings {
             if by_text && !is_part || word == "import" && code.mark(1) == Some('*') {
                 return None;
             }
-            if !(word == "re" || SHOWS.contains(&word) || MAKES.contains(&word)) {
+            let counts = matches!(word, "re" | "subprocess")
+                || [&SHOWS[..], &MAKES, &RUNS].iter().any(|names| names.contains(&word));
+            if !counts {
                 continue;
             }
             let given = code.is_given();
