@@ -459,10 +459,11 @@ fn a_word_from_elsewhere_leads_somewhere() {
     assert_eq!(rv.screen(&here, "version"), rv.screen(&here, "--version"));
     assert_eq!(rv.screen(&here, "keys list"), rv.screen(&here, "keys"));
     assert_eq!(rv.screen(&here, "mcp list"), rv.screen(&here, "mcp"));
+    // What the Swift rv had for boxes is a word of its own now.
+    assert_eq!(rv.screen(&here, "box list"), rv.screen(&here, "box"));
     for (word, command) in [
         ("packs", "rv protect"),
         ("secrets", "rv keys"),
-        ("box", "rv claude"),
         // A guess that is far from what was typed is worse than none.
         ("observe", "rv --help"),
         ("unlock", "rv --help"),

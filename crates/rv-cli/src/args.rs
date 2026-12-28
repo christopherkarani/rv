@@ -116,6 +116,15 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Every open box, and closing them
+    #[command(name = "box", alias = "boxes")]
+    Boxes {
+        #[command(subcommand)]
+        action: Option<Boxes>,
+        /// One JSON object per box
+        #[arg(long)]
+        json: bool,
+    },
     /// Ask rv about a command without running it
     Test {
         /// The command, in quotes
@@ -255,6 +264,26 @@ pub(crate) enum Mcp {
     /// `linear`, `linear tools`, `linear agents`, `linear off codex`
     #[command(external_subcommand)]
     One(Vec<String>),
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Boxes {
+    /// Close the box of this folder, or of the folder named
+    #[command(aliases = ["end", "stop"])]
+    Close {
+        /// A project folder, such as ~/shop. This one when left out
+        folder: Option<PathBuf>,
+        /// Every open box
+        #[arg(long, conflicts_with = "folder")]
+        all: bool,
+    },
+    /// The same as `rv box`
+    #[command(hide = true, alias = "ls")]
+    List {
+        /// One JSON object per box
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

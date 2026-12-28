@@ -120,6 +120,10 @@ fn boxes(paths: &Paths, now: Timestamp) {
         });
         look::fact(if at == 0 { "Box" } else { "" }, &text);
     }
+    if others.at_work.len() > 1 {
+        let all = blue(&look::typed(super::boxes::COMMAND));
+        look::fact("", &format!("{} {all}", grey("See them all, or close them:")));
+    }
 }
 
 fn keys_here(paths: &Paths, here: &Path) {

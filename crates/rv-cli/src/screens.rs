@@ -2,6 +2,7 @@
 
 mod analytics;
 pub(crate) mod boxed;
+mod boxes;
 mod browser;
 mod clipboard;
 mod doctor;
@@ -24,7 +25,7 @@ use std::process::ExitCode;
 use rv_box::terminal::Quiet;
 use rv_core::{Host, Paths, Result};
 
-use crate::args::{Command, Inner};
+use crate::args::{Boxes, Command, Inner};
 
 pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
     // `rv test` answers from any folder, also a build folder.
@@ -59,6 +60,13 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
         }
         Some(Command::Term) => term::show(paths),
         Some(Command::Held { json }) => held::show(json, paths),
+        Some(
+            Command::Boxes { action: None, json }
+            | Command::Boxes { action: Some(Boxes::List { json }), .. },
+        ) => boxes::show(None, json, paths),
+        Some(Command::Boxes { action: Some(Boxes::Close { folder, all }), .. }) => {
+            boxes::show(Some((folder, all)), false, paths)
+        }
         Some(Command::Test { command, json }) => Ok(test::show(&command, json, Some(paths))),
         Some(Command::Run { program }) => run::show(&program, paths),
         Some(Command::Analytics { turn }) => analytics::show(turn, paths),
@@ -81,5 +89,6 @@ const fn works_here(command: &Command) -> bool {
             | Command::Doctor { .. }
             | Command::Upgrade { inner: None, .. }
             | Command::Uninstall
+            | Command::Boxes { .. }
     )
 }

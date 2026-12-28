@@ -29,6 +29,8 @@ const MOST: usize = 3;
 /// What there is to tell about a run.
 struct Told<'a> {
     host: Host,
+    /// What the agent was doing when somebody closed its box from outside.
+    closed: Option<&'a str>,
     landed: &'a Landed,
     /// The first few files that came home.
     names: &'a [String],
@@ -42,6 +44,8 @@ struct Told<'a> {
 pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let Started { run, record, engine, watcher, began, doors, calls, .. } = started;
     let took = began.elapsed();
+    // Somebody may have closed it from another window. Nobody answers here then.
+    let closed = run.closed();
     drop(doors.ports);
     // What a website renewed last is written down by then.
     drop(doors.browser);
@@ -52,15 +56,19 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let step = stage.act("Box", "Stopping the box");
     let landed = run.end_box(&engine).and_then(|()| {
         step.done("stopped");
-        come_home(&run.id, &record, stage, paths)
+        come_home(&run.id, &record, stage, paths, closed.is_none())
     });
     let stops = log_stops(paths, &run, &record);
     match landed {
         Ok((landed, names)) => {
             log_end(paths, &run.id, &record);
             let calls = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
+            if closed.is_some() {
+                leave_word(paths, &run.id, &record, Ok(landed.clone()));
+            }
             let told = Told {
                 host: record.host,
+                closed: closed.as_deref(),
                 landed: &landed,
                 names: &names,
                 stops: &stops,
@@ -76,6 +84,9 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
             let _ = run.done();
         }
         Err(why) => {
+            if closed.is_some() {
+                leave_word(paths, &run.id, &record, Err(why.to_string()));
+            }
             let name = look::agent(record.host);
             let work = look::place(&record.copy.work, paths.home());
             stage.keep_rows();
@@ -91,13 +102,25 @@ pub(super) fn end(started: Started, stage: &Stage, paths: &Paths) {
     let _ = servers.join();
 }
 
+/// For the window that closed the box: what became of it.
+fn leave_word(
+    paths: &Paths,
+    id: &str,
+    record: &Record,
+    landed: std::result::Result<Landed, String>,
+) {
+    let (host, project) = (record.host, record.copy.project.clone());
+    let _ = run::Away { host, project, at: Timestamp::now(), landed }.leave(paths, id);
+}
+
 /// What came home, the names of the first files, and whether there was a
-/// question.
+/// question. Without anybody to ask, what would run here waits aside.
 fn come_home(
     id: &str,
     record: &Record,
     stage: &Stage,
     paths: &Paths,
+    may_ask: bool,
 ) -> Result<(Landed, Vec<String>)> {
     let mut work = Homecoming::look(&record.copy)?;
     let coming = lands(&work).count();
@@ -105,7 +128,9 @@ fn come_home(
         let files = look::count(coming, "file", "files");
         stage.act("Home", &format!("Bringing {files} home")).done(&files);
     }
-    ask(&mut work, stage);
+    if may_ask {
+        ask(&mut work, stage);
+    }
     let names = lands(&work).take(MOST).map(|one| plain(&one.path.display().to_string())).collect();
     let _turn = run::turn(paths, "landing")?;
     Ok((land(paths, id, record, work)?, names))
@@ -297,7 +322,12 @@ impl Told<'_> {
         let landed = self.landed;
         let head = format!("{} is done", command(self.host));
         let head = format!("{} {}  {}", Mark::Done, bold(&head), grey(&long(self.took)));
-        let mut lines = vec![beside(&head, &grey("box stopped")), String::new()];
+        let how = if self.closed.is_some() { "closed from another window" } else { "box stopped" };
+        let mut lines = vec![beside(&head, &grey(how)), String::new()];
+        if let Some(what) = self.closed.filter(|what| !what.is_empty()) {
+            let what = look::cut(&plain(what), 48);
+            lines.push(look::fact_line("Cut off", &format!("{what}{}", grey(", while it ran"))));
+        }
         lines.push(look::fact_line("Changed", &self.changed()));
         lines.extend(self.stopped().map(|text| look::fact_line("Stopped", &text)));
         lines

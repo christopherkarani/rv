@@ -61,7 +61,7 @@ const EVERY_DAY: [Page; 3] = [
     },
 ];
 
-const LOOK_AND_SET_UP: [Page; 12] = [
+const LOOK_AND_SET_UP: [Page; 13] = [
     Page {
         word: "term",
         says: "watch every agent in one window",
@@ -82,6 +82,21 @@ const LOOK_AND_SET_UP: [Page; 12] = [
             ("rv log --json", "one JSON object a line, for a script"),
         ],
         notes: &[],
+    },
+    Page {
+        word: "box",
+        says: "every open box, and closing them",
+        ways: &[
+            ("rv box", "each box, what it does now, and x to close one"),
+            ("rv box close", "the box of this folder"),
+            ("rv box close ~/shop", "the box of that folder"),
+            ("rv box close --all", "every open box, after one question"),
+            ("rv box --json", "one JSON object a box, for a script"),
+        ],
+        notes: &[
+            "Closing cuts off the step its agent is on. What it changed comes home, and rv undo takes it back.",
+            "Only a person can close a box.",
+        ],
     },
     Page {
         word: "held",
