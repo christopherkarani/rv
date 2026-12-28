@@ -269,7 +269,19 @@ impl Engine {
         self.state.join("image")
     }
 
-    /// Removes a box, running or not. Its project copy and its home stay.
+    /// Ends a box as its power button would: what its programs wrote is on this
+    /// computer's disk by then. `false` when it did not end so in a few
+    /// seconds, and [`Self::remove`] has to do it.
+    #[must_use]
+    pub fn stop(&self, name: &str) -> bool {
+        let mut msb = self.msb();
+        msb.args(["stop", "--quiet", "--timeout", ENDS_WITHIN, name]);
+        msb.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        msb.status().is_ok_and(|status| status.success())
+    }
+
+    /// Removes a box, running or not. A running one is cut off. Its project
+    /// copy and its home stay.
     ///
     /// # Errors
     ///
@@ -290,6 +302,9 @@ impl Engine {
         })
     }
 }
+
+/// How long a box may take to end by itself, in seconds.
+const ENDS_WITHIN: &str = "5";
 
 /// Which addresses a box may use at all. Those that rv makes up are in
 /// `198.18.0.0/15`, which nobody has on the internet; TCP goes to the proxy,
@@ -444,6 +459,7 @@ mod tests {
             }
             engine.remove("rv-test").unwrap();
         }
+        assert!(!engine.stop("rv-never-made"));
         engine.remove("rv-never-made").unwrap();
     }
 }

@@ -87,7 +87,10 @@ fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
 }
 
 fn bring_home(paths: &Paths, run: &Run, record: &Record) -> Result<Landed> {
-    run.end_box(&Engine::installed(paths))?;
+    let engine = Engine::installed(paths);
+    // Its agent may be in the middle of something.
+    let _ = engine.stop(&run.name());
+    run.end_box(&engine)?;
     let _turn = run::turn(paths, "landing")?;
     let work = Homecoming::look(&record.copy)?;
     end::log_stops(paths, run, record);

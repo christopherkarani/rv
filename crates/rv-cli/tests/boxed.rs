@@ -464,7 +464,11 @@ fn work_comes_home_when_rv_is_killed() {
         wait_for("the end of the box", || world.runs().is_empty());
         assert_eq!(world.read("done.txt"), "half\n");
         let asked = std::fs::read_to_string(world.boxes("asked")).unwrap();
-        assert!(asked.lines().last().unwrap().starts_with("rm --force rv-"), "{asked}");
+        // It ends by itself first: a box that is cut off may still hold
+        // something that its agent wrote.
+        let mut last = asked.lines().rev();
+        assert!(last.next().unwrap().starts_with("rm --force rv-"), "{asked}");
+        assert!(last.next().unwrap().starts_with("stop --quiet --timeout 5 rv-"), "{asked}");
 
         wait_for("word of it", || world.boxes("away").read_dir().is_ok_and(|d| d.count() > 0));
         // A program that types `rv` does not use the message up.

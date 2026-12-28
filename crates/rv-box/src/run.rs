@@ -21,6 +21,8 @@ use crate::talk::Talk;
 
 /// How long a box may take to end.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long rv tries again when the engine does not remove a box.
+const ANOTHER_TRY: Duration = Duration::from_secs(2);
 
 /// A run that this process looks after.
 #[derive(Debug)]
@@ -226,9 +228,11 @@ impl Run {
         let start = Instant::now();
         let lock = open_lock(&self.folder, "box.lock")?;
         loop {
-            engine.remove(&self.name())?;
-            if lock.try_lock().is_ok() {
-                return Ok(());
+            match engine.remove(&self.name()) {
+                Ok(()) if lock.try_lock().is_ok() => return Ok(()),
+                // Another rv may be ending the same box right now.
+                Err(why) if start.elapsed() > ANOTHER_TRY => return Err(why),
+                _ => {}
             }
             if start.elapsed() > PATIENCE {
                 return Err(Error::NotHere(
