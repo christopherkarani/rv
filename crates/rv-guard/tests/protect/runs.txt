@@ -148,6 +148,10 @@ python3 -m json.tool .mcp.json
 python3 -c 'import json; print(json.load(open(".mcp.json")))'
 python3 - <<'E'\nimport json, os\nhome = os.path.expanduser("~")\nfor name in ("~/.claude/settings.json", "~/.codex/hooks.json"):\n    for one in json.load(open(os.path.expanduser(name)))["hooks"]:\n        kind = "rv" if "/.rv/" in one else "own"\n        print(kind, one.replace(home, "~"))\nE
 python3 -c 'print(open("/Users/ann/.rv/config.json").read().replace("\n", " "))'
+python3 -c 'import re; print(re.findall(".*", open("x.txt").read()))'
+python3 - <<'E'\nimport re\ns = open("src/a.rs").read()\ns = re.sub(r"<<<<<<< .*?\n(.*?)=======\n(.*?)>>>>>>> .*?\n", r"\\2", s, flags=re.S)\nopen("src/a.rs", "w").write(s)\nE
+python3 -c 'import re; print(re.search("<b>(.*?)</b>", open("a.html").read()))'
+node -e 'console.log(require("fs").readFileSync("a.css", "utf8").replace(new RegExp("/.*"), ""))'
 node -e 'console.log(require("fs").readFileSync(".claude/settings.json", "utf8").replace("a", "b"))'
 node -p 'JSON.parse(require("fs").readFileSync(".mcp.json","utf8")).mcpServers'
 cp ~/.claude.json /tmp/x.json

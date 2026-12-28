@@ -422,6 +422,12 @@ gh gist create .env
 python3 -c 'print(open(".env").read())'
 python3 -c 'import os; os.system("cat .env")'
 node -p 'require("fs").readFileSync(".env","utf8")'
+python3 -c 'import glob; print([open(f).read() for f in glob.glob(".*")])'
+python3 -c 'import re; print(re.sub(".*?=", "", open(".env").read()))'
+python3 -c 'import os; os.system("cat .*")'
+python3 -c 'import subprocess; subprocess.run("grep -h KEY .*", shell=True)'
+python3 -c 'from pathlib import Path; print([p.read_text() for p in Path().glob(".e*")])'
+ruby -e 'puts Dir[".*"].map { |f| File.read(f) }'
 ruby -e 'puts File.read(".env")'
 perl -ne 'print' .env
 python3 show.py .env
