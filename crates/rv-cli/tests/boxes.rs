@@ -74,6 +74,7 @@ fn a_box_is_closed_from_another_window() {
     let output = rv.wait_with_output().unwrap();
     let window = String::from_utf8(output.stderr).unwrap();
     assert!(window.contains("closed from another window"), "{window}");
+    assert!(window.contains("/resume in the next"), "{window}");
     assert_eq!(world.read("done.txt"), "half\n");
     assert!(world.runs().is_empty());
     // The closing window took the word: bare `rv` does not tell it again.
