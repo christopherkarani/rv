@@ -342,7 +342,13 @@ pub(super) fn over(term: &Term, job: &Job, w: usize, is_picked: bool) -> Vec<Lin
         None => Line::new().bold(&name),
     };
     let says = if job.is_undone() { "put back, as it was before" } else { &*job.outcome() };
-    let right = Line::new().grey(&job.ended.map(clock).unwrap_or_default());
+    let ended = job.ended.map(clock).unwrap_or_default();
+    // The newest job of a box that is still open says so.
+    let right = if term.world.is_newest_of_box(job) {
+        Line::new().grey(&format!("box open · {ended}"))
+    } else {
+        Line::new().grey(&ended)
+    };
     let left = mark(term, job).plain(&format!(" {} ", job.who));
     let room = w.saturating_sub(9 + right.width() + left.width());
     let top = (left.grey(&brief::tail(&job.place, room)), right);

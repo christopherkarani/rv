@@ -202,7 +202,6 @@ fn keys_are_meant(message: &str) -> Result<Option<Command>, ExitCode> {
 /// What the Swift rv called something, and where that is now.
 fn called_now(word: &str) -> Option<(&'static str, &'static str)> {
     Some(match word {
-        "box" | "boxes" => ("Start Claude in a box", "rv claude"),
         "pack" | "packs" | "rules" => ("Choose what else rv stops", "rv protect"),
         "env" | "envs" | "key" | "secret" | "secrets" => {
             ("Keys your agents use and never see", "rv keys")

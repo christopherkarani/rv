@@ -112,13 +112,19 @@ fn counts(today: &Today) -> String {
 fn boxes(paths: &Paths, now: Timestamp) {
     // Only a row: when it can't be told, `rv claude` says why.
     let Ok(others) = Run::others(paths) else { return };
-    for (at, one) in others.at_work.iter().map(|one| &one.record).enumerate() {
+    let mut all: Vec<_> = others.at_work.iter().map(|one| &one.record).collect();
+    all.sort_by_key(|one| one.started_at);
+    for (at, one) in all.into_iter().enumerate() {
         let took = now.duration_since(one.started_at).unsigned_abs();
         let place = look::place(&one.copy.project, paths.home());
         let text = format!("{} is working in {place} {}", agent(one.host), {
             grey(&format!("· {}", look::long(took)))
         });
         look::fact(if at == 0 { "Box" } else { "" }, &text);
+    }
+    if others.at_work.len() > 1 {
+        let all = blue(&look::typed(super::boxes::COMMAND));
+        look::fact("", &format!("{} {all}", grey("See them all, or close them:")));
     }
 }
 

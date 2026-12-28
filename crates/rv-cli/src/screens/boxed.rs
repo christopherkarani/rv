@@ -25,6 +25,7 @@ pub(super) use end::judged_again;
 pub(super) use inside::servers as servers_outside;
 pub(super) use inside::{MOST_STOPS, is_id};
 pub(crate) use inside::{is_inside, make_scratch, name_of_this, start as start_inside};
+pub(super) use watch::end_alone;
 pub(crate) use watch::watch;
 
 use super::keys::here;
@@ -195,7 +196,7 @@ fn told(away: &Away, paths: &Paths) -> (Mark, String) {
     }
 }
 
-fn landed_files(landed: &rv_box::home::Landed) -> String {
+pub(super) fn landed_files(landed: &rv_box::home::Landed) -> String {
     match (landed.files, landed.commits) {
         (0, commits) if commits > 0 => look::count(commits, "commit", "commits"),
         (files, _) => look::count(files, "file", "files"),

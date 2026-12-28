@@ -457,6 +457,29 @@ impl Tally {
 }
 
 impl World {
+    /// The boxes that are still open, the one that began first first.
+    pub(super) fn open_boxes(&self) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for id in self.jobs.iter().filter_map(|job| job.open_box.clone()) {
+            if !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        all
+    }
+
+    /// The jobs of an open box, the newest last.
+    pub(super) fn jobs_of_box(&self, id: &str) -> Vec<&Job> {
+        self.jobs.iter().filter(|job| job.open_box.as_deref() == Some(id)).collect()
+    }
+
+    /// Whether no later job of its box is known. Only that one says that the
+    /// box is open, and closes it.
+    pub(super) fn is_newest_of_box(&self, job: &Job) -> bool {
+        let Some(id) = &job.open_box else { return false };
+        self.jobs_of_box(id).iter().all(|other| other.began <= job.began)
+    }
+
     /// Before anything is read.
     pub(super) fn empty(now: Timestamp) -> Self {
         Self {

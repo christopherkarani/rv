@@ -122,7 +122,7 @@
 
 
  4 more ↓
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === box-page
  ◆ rv term   Now   Log   OpenCode ~/infra
 ─────────────━━━────────────────────────────────────────────────────────────────
@@ -147,7 +147,7 @@
  │                                                                            │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ move   ⏎ show steps   esc back
+ ↑↓ move   ⏎ show steps   ⌫ close box   esc back
 === working-page
  ◆ rv term   Now   Log   Claude ~/shop
 ─────────────━━━────────────────────────────────────────────────────────────────
@@ -247,7 +247,7 @@
 
 
  2 more ↓
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === one-done
  ◆ rv term   Now   Log            185 ran · 3 stopped · 311 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────
@@ -322,7 +322,7 @@
 
 
  4 more ↓
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === rough
  ◆ rv term   Now   Log             31 ran · 7 stopped · 132 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────
@@ -802,7 +802,6 @@
  ◆ rv term   Now   Log            272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────
 
- ◐ Codex waits for you. Two agents are working.
  ╭─ Keys ─────────────────────────────────────────────────────────────────────╮
  │ ↑↓    move                                                                 │
  │ ⏎     one step closer: a job, its steps, a command                         │
@@ -814,6 +813,7 @@
  │ c     copy the safer command                                               │
  │ x     you have seen it                                                     │
  │ b     watch a box's browser                                                │
+ │ ⌫     close a box that is still open                                       │
  │ n     new job in a box                                                     │
  │ q     leave                                                                │
  ╰────────────────────────────────────────────────────────────────────────────╯
@@ -1298,3 +1298,78 @@
  Yesterday ───────────────────────────────────────────────── 2 jobs · 1 stopped
  4 more ↓
  ↑↓ move   ⏎ open   ←→ filter   / find   ⇥ now   ? keys
+=== box-open
+ ◆ rv term   Now   Log            272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.
+
+ ╭─ ● OpenCode infra ── box · 49 min ─╮ ╭─ ● Claude ~/shop ────────── 55 min ─╮
+ │ split the staging stack in two     │ │ make the checkout faster on phones  │
+ │ · Read 22 files              17:58 │ │ · Ran the tests 5 times, t…   18:22 │
+ │ · Wrote 3 files in staging   18:10 │ │ ✓ Committed “Load the card…   18:31 │
+ │ ● Checking the plan, 5 ti…  13 min │ │ ● Measuring the page, 6 ti…  15 min │
+ ╰─ 3 files ──────────────────────────╯ ╰─ 3 files  1 commit ─────────────────╯
+
+ Done today ──────────────────────────────────────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ────────── 14:19 ─╮ ╭─ ✓ Claude ~/shop ─────────── 12:55 ─╮
+ │ free some space, old builds can go │ │ release 2.4 and stay with it until… │
+ │ 12 GB is free again. I removed th… │ │ 2.4 is out and every build is gree… │
+ ╰─────────────────────── ✕ 1  ↶ 311 ─╯ ╰─────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ────────────── 11:21 ─╮ ╭─ ✓ Claude shop ── box open · 07:21 ─╮
+ │ why is the photo page slow?        │ │ add a checkout page with saved car… │
+ │ It loads 14 MB of photos at once.… │ │ The checkout page works and has 14… │
+ ╰────────────────────────────────────╯ ╰─────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+ ↑↓←→ move   ⏎ open   ⌫ close box   n new job   ⇥ log   ? keys
+=== close
+ ◆ rv term   Now   Log            272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.
+
+ ╭─ ◐ Codex ~/api ────── waits 4 min ─╮ ╭─ ◐ Codex ~/api ───────────── 10:02 ─╮
+ │ clear the old jobs table           │ │ move the job queue to Postgres      │
+ │   812 old jobs never ran. Should I │ │   It says it is done, but its last  │
+ ╭─ Close OpenCode's box? ────────────────────────────────────────────────────╮
+ │ split the staging stack in two                                  is cut off │
+ │                                                                            │
+ │ What it is doing now is cut off. What it changed comes home, and rv undo   │
+ │ takes it back.                                                             │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ │ · Wrote 3 files in staging   18:10 │ │ ✓ Committed “Load the card…   18:31 │
+ │ ● Checking the plan, 5 ti…  13 min │ │ ● Measuring the page, 6 ti…  15 min │
+ ╰─ 3 files ──────────────────────────╯ ╰─ 3 files  1 commit ─────────────────╯
+
+
+
+
+
+
+ ⏎ close it   a all open boxes   esc not now
+=== close-all
+ ◆ rv term   Now   Log            272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.
+
+ ╭─ ◐ Codex ~/api ────── waits 4 min ─╮ ╭─ ◐ Codex ~/api ───────────── 10:02 ─╮
+ ╭─ Close 2 boxes? ───────────────────────────────────────────────────────────╮
+ │ Claude ~/shop                                                              │
+ │ add a checkout page with saved cards                            done 07:21 │
+ │                                                                            │
+ │ OpenCode ~/infra                                                           │
+ │ split the staging stack in two                                  is cut off │
+ │                                                                            │
+ │ What they are doing now is cut off. What each changed comes home, and rv   │
+ │ undo takes it back.                                                        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╰─ 3 files ──────────────────────────╯ ╰─ 3 files  1 commit ─────────────────╯
+
+
+
+
+
+
+ ⏎ close them   esc not now

@@ -77,6 +77,11 @@ pub struct AtWork {
 }
 
 const RECORD: &str = "box.json";
+/// That somebody closed a box from outside, and what it was doing then. It
+/// lies in the run's own folder, where the box cannot write.
+const CLOSED: &str = "closed";
+/// The longest that is kept of what a box was doing.
+const MOST_CUT_OFF: usize = 400;
 
 /// The runs of this computer that somebody else made.
 #[derive(Debug, Default)]
@@ -94,6 +99,21 @@ impl AtWork {
     #[must_use]
     pub fn id(&self) -> &str {
         self.folder.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
+    }
+
+    /// Closes the box from outside. The rv that looks after it ends it as at
+    /// the agent's end, brings the work home without asking anybody, and
+    /// leaves word of it for [`Away::take`]. `cut_off` is what the agent was
+    /// doing, to be shown there.
+    ///
+    /// # Errors
+    ///
+    /// When the box could not be told, or does not end.
+    pub fn close(&self, engine: &Engine, cut_off: &str) -> Result<()> {
+        let mark = self.folder.join(CLOSED);
+        let cut_off: String = cut_off.chars().take(MOST_CUT_OFF).collect();
+        write(&mark, &cut_off)?;
+        engine.remove(&format!("rv-{}", self.id()))
     }
 }
 
@@ -196,6 +216,13 @@ impl Run {
     /// When it cannot be written.
     pub fn write(&self, record: &Record) -> Result<()> {
         write(&self.folder.join(RECORD), record)
+    }
+
+    /// Whether somebody closed the box from outside, and what it was doing
+    /// then, which may be nothing.
+    #[must_use]
+    pub fn closed(&self) -> Option<String> {
+        read(&self.folder.join(CLOSED))
     }
 
     /// `None` when the box never started: there is no work.
@@ -393,6 +420,16 @@ impl Away {
         let folder = paths.boxes().join("away");
         private_folder(&folder).map_err(Error::file("Making", &folder))?;
         write(&folder.join(format!("{id}.json")), self)
+    }
+
+    /// The word of one run, taken away so that `rv` alone does not tell it
+    /// again. `None` while there is none.
+    #[must_use]
+    pub fn take(paths: &Paths, id: &str) -> Option<Self> {
+        let path = paths.boxes().join("away").join(format!("{id}.json"));
+        let away = read::<Self>(&path)?;
+        let _ = std::fs::remove_file(&path);
+        Some(away)
     }
 
     /// Everything since the last call, the oldest first.

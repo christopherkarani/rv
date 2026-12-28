@@ -70,7 +70,7 @@ pub(crate) fn watch(id: Option<&OsStr>) -> ExitCode {
 }
 
 /// Ends a run without anybody to ask. `None` when no box had started.
-fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
+pub(in crate::screens) fn end_alone(paths: &Paths, run: Run) -> Option<(String, Away)> {
     let Some(record) = run.record() else {
         let _ = run.done();
         return None;

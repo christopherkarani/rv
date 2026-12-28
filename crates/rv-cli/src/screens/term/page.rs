@@ -274,6 +274,7 @@ fn keys(term: &Term, job: &Job) -> Vec<Bound> {
         one = Term::undo_key(job, if can.is_empty() { &backs } else { &can }, true);
     }
     keys.extend(one.or_else(|| Term::undo_key(job, &job.backs(), false)));
+    keys.extend(term.close_key(job));
     keys.extend(its_jobs(term, job));
     let to = if job.has_answer() { "its answer" } else { "back" };
     keys.push(("esc", to.to_owned(), Act::Back));
