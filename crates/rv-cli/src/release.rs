@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use crate::hook;
 
 /// Where the newest release is. GitHub leaves drafts and trial versions out.
-const NEWEST: &str = "https://github.com/christopherkarani/rykanv/releases/latest/download";
+const NEWEST: &str = "https://github.com/christopherkarani/rv/releases/latest/download";
 
 /// The key that release/sign-sums.sh signs with. install.sh has the same line.
 const SIGNERS: &str = "rv-release ssh-ed25519 \
@@ -509,6 +509,17 @@ mod tests {
         );
         assert_eq!(package_for(&sums, "linux-x86_64"), None);
         assert_eq!(package_for(&sums.replace(&hash, "ab"), "macos-arm64"), None);
+    }
+
+    /// Until rv in Rust is released, the newest release is 0.3.3, in Swift.
+    #[test]
+    fn a_release_of_the_rv_before_this_one_has_nothing_for_it() {
+        let hash = "ab".repeat(32);
+        let names = ["rv-darwin-arm64", "rv-linux-x86_64", "rv-swiftlibs-linux-x86_64.tar.gz"];
+        let sums = names.map(|name| format!("{hash}  {name}\n")).concat();
+        for computer in ["macos-arm64", "linux-arm64", "linux-x86_64"] {
+            assert_eq!(package_for(&sums, computer), None, "{computer}");
+        }
     }
 
     #[test]

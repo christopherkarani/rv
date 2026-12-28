@@ -21,9 +21,12 @@ OpenClaw and Muse. The first two, OpenCode, Pi and Antigravity can run in a box.
 **This is a version to try, not a release.** [ARCHITECTURE.md](ARCHITECTURE.md)
 says how it is built, what it does not protect against
 ([section 12](ARCHITECTURE.md#12-what-it-protects-against-honestly)) and what is
-[not proven yet](ARCHITECTURE.md#what-is-not-proven-yet). The rv to install
-today is at [christopherkarani/rv](https://github.com/christopherkarani/rv).
-Both are called `rv`, so take that one off before you try this one.
+[not proven yet](ARCHITECTURE.md#what-is-not-proven-yet).
+
+The rv to install today is 0.3.3, which is written in Swift:
+`curl -fsSL https://rykanv.com/install | sh`. Its code is on the branch
+[swift](https://github.com/christopherkarani/rv/tree/swift). Both are called
+`rv`, so take that one off before you try this one.
 
 ## Build it
 

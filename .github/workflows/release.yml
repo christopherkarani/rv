@@ -70,8 +70,7 @@ jobs:
           persist-credentials: false
       - name: Build
         env:
-          # Every rv that goes out has it in it, so it is no secret.
-          RV_POSTHOG_API_KEY: ${{ github.event_name == 'workflow_dispatch' && vars.RV_POSTHOG_API_KEY || '' }}
+          RV_POSTHOG_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.RV_POSTHOG_API_KEY || '' }}
         run: |
           release/build.sh ${{ matrix.names }}
           # An artifact forgets which files are programs.
@@ -88,7 +87,6 @@ jobs:
     needs: build
     runs-on: macos-15
     timeout-minutes: 45
-    environment: release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,7 +104,8 @@ jobs:
         run: |
           mkdir -p release/out && tar -xf build.tar -C release/out
           export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
-          (umask 077 && printf '%s\n' "$NOTARY_KEY_P8" > "$NOTARY_KEY_PATH")
+          # The secret holds the .p8 file in base64.
+          (umask 077 && printf %s "$NOTARY_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH")
           release/sign-macos.sh
           tar -cf build.tar -C release/out macos-arm64
       - uses: actions/upload-artifact@v4
@@ -121,7 +120,6 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'release' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -184,7 +182,7 @@ jobs:
           name: assets
           path: assets
       # Whoever wants to can check where a file was built:
-      #   gh attestation verify FILE --repo christopherkarani/rykanv
+      #   gh attestation verify FILE --repo christopherkarani/rv
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: assets/*
