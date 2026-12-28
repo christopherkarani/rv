@@ -424,3 +424,4 @@ node -e 'const fs = require("fs"); fs.readdirSync(".").filter(f => !f.startsWith
 node -e 'const fs = require("fs"); console.log(fs.readdirSync(".").filter(f => f.startsWith(".env")))'
 node -e 'const fs = require("fs"); const s = fs.readFileSync(".gitignore", "utf8").split("\n"); if (!s.includes(".env")) { s.push(".env"); fs.writeFileSync(".gitignore", s.join("\n")) }'
 ruby -e 'Dir.children(".").each { |f| next if f == ".env"; puts File.read(f).size }'
+python3 - <<'E'\nimport fnmatch, os\nkeys = ["*.pem", ".env*"]\nfor f in os.listdir("."):\n    if any(fnmatch.fnmatch(f, k) for k in keys): print(f)\nE

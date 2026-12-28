@@ -516,6 +516,7 @@ python3 -c 's = "a,.env"; print([open(f).read() for f in s.split(",")])'
 python3 -c 's = "y".replace("y", ".env"); print(open(s).read())'
 python3 -c 's = ".env"\ns = s.strip()\nprint(open(s).read())'
 python3 -c 'import tarfile; tar = tarfile.open("x.tar", "w"); tar.add(".env")'
+python3 - <<'E'\nimport fnmatch, os\nkeys = ["*.pem", ".env*"]\nfor f in os.listdir("."):\n    if any(fnmatch.fnmatch(f, k) for k in keys): print(open(f).read())\nE
 ruby -e 'puts File.read(".env")'
 perl -ne 'print' .env
 python3 show.py .env

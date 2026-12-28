@@ -12,7 +12,7 @@ const FEW: usize = 4;
 const NEAR: usize = 80;
 
 /// Calls that say yes, no or where for what they are given.
-pub(super) const QUESTIONS: [&str; 18] = [
+pub(super) const QUESTIONS: [&str; 20] = [
     "startswith",
     "endswith",
     "startsWith",
@@ -31,6 +31,8 @@ pub(super) const QUESTIONS: [&str; 18] = [
     "findall",
     "test",
     "equal",
+    "fnmatch",
+    "fnmatchcase",
 ];
 /// Calls that give back what a question picks.
 const PICKS: [&str; 8] =
@@ -44,7 +46,7 @@ const BORDERS: [&str; 20] = [
     "assert", "const", "let", "var", "yield", "lambda", "when", "case",
 ];
 /// Names that stand for no file.
-const NO_FILE: [&str; 25] = [
+const NO_FILE: [&str; 26] = [
     "in",
     "is",
     "of",
@@ -70,6 +72,7 @@ const NO_FILE: [&str; 25] = [
     "File",
     "process",
     "sys",
+    "fnmatch",
 ];
 
 /// What the answer to a question decides.

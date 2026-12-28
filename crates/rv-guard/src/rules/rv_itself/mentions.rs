@@ -543,7 +543,7 @@ pub(super) const MAKES: [&str; 20] = [
 ];
 
 /// Calls that show what they are given, or compare it with something.
-pub(super) const SHOWS: [&str; 60] = [
+pub(super) const SHOWS: [&str; 62] = [
     "print",
     "log",
     "warn",
@@ -604,4 +604,6 @@ pub(super) const SHOWS: [&str; 60] = [
     "toEqual",
     "RegExp",
     "test",
+    "fnmatch",
+    "fnmatchcase",
 ];
