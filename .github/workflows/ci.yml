@@ -1,0 +1,70 @@
+name: ci
+
+# Every push: the look of the code and all tests on Linux, and on a Mac, whose
+# disk, keychain and certificates differ. The Mac job also builds what
+# release/build.sh builds, so that a test computer can take a finished build.
+# That build has no analytics key and only the linker's own signature. It is
+# no release.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --no-fail-fast
+      - run: bash release/test.sh
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      # A build is named by its commit, and a pull request's own is not the
+      # merge that GitHub makes of it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mac-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: mac-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - name: Build
+        run: |
+          release/build.sh macos-arm64
+          codesign --verify --strict release/out/macos-arm64/bin/rv
+          git rev-parse HEAD > release/out/macos-arm64/commit
+          tar -czf release/out/rv-macos-arm64.tar.gz -C release/out/macos-arm64 LICENSE NOTICE bin lib commit
+          shasum -a 256 release/out/rv-macos-arm64.tar.gz release/out/macos-arm64/bin/rv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv-macos-arm64
+          path: release/out/rv-macos-arm64.tar.gz
+          retention-days: 7
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast

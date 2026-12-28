@@ -2,7 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability
     url: https://github.com/christopherkarani/rv/security/advisories/new
-    about: Gate bypasses, fail-open bugs, and secret leaks. Please report these privately, not as public issues.
+    about: A harmful command that rv let run, a key that leaked, a way out of a box. Please report these privately, not as public issues.
   - name: Ask a question on Discord
     url: https://discord.gg/uZn9MDUYKx
     about: Setup help and general questions.

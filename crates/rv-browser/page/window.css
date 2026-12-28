@@ -1,0 +1,26 @@
+:root{color-scheme:dark;--ink:#ededed;--mute:#929292;--line:#262626;--cy:#52a8ff;--am:#f5b041;--rd:#ff6166}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#0a0a0a;color:var(--ink);font:14px/1.5 Geist,system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:49px;border-bottom:1px solid var(--line);color:var(--mute);flex-wrap:wrap}
+footer{border:0;border-top:1px solid var(--line);min-height:41px;color:#bdbdbd}
+header b{color:var(--ink);font-weight:500}
+form{display:flex;gap:6px;flex:0 1 520px}
+input{font:13px "Geist Mono",ui-monospace,monospace;background:#161616;color:#cfcfcf;border:1px solid transparent;border-radius:6px;padding:5px 10px;width:100%}
+input:not([readonly]){border-color:#444;color:#fff}
+#who{margin-left:auto}.you{color:var(--am)}.bad{color:var(--rd)}
+button{background:#ededed;color:#000;border:0;border-radius:6px;font:500 13px Geist,system-ui,sans-serif;padding:0 14px;min-height:32px;cursor:pointer}
+button.quiet{background:#262626;color:var(--ink)}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+main{flex:1;min-height:0;background:#1a1a1a;display:grid;place-items:center;padding:16px;position:relative;overflow:hidden}
+#page{position:relative;max-width:100%;max-height:100%}
+canvas{display:block;max-width:100%;border-radius:6px;background:#fff}
+.drive canvas{outline:2px solid var(--am);outline-offset:3px;cursor:default}
+#keys{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;padding:0;border:0;resize:none}
+#cur{position:absolute;width:16px;height:22px;filter:drop-shadow(0 1px 1px #0008);transition:left .3s,top .3s;pointer-events:none}
+#empty{color:var(--mute);position:absolute}
+#sites{margin-left:auto;color:var(--mute)}
+dialog{background:#111;color:var(--ink);border:1px solid #333;border-radius:10px;padding:18px;max-width:420px}
+dialog::backdrop{background:#000a}dialog p{margin:0 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+dialog input{margin:0 0 14px}dialog div{display:flex;gap:8px;justify-content:flex-end}
+@media(prefers-reduced-motion:reduce){#cur{transition:none}}

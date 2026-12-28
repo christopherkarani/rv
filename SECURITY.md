@@ -1,83 +1,50 @@
-# Security Policy
+# Security
 
-rv is a fail-closed policy gate. A command that should be denied but is
-allowed, a secret that reaches an agent, or a sandbox escape is a security
-bug. Please report those privately.
+A harmful command that rv lets an agent run, a real key that reaches an agent, a
+log or a wrong service, and a way out of a box are security bugs. Please report
+them privately.
 
-## Reporting a vulnerability
+## Reporting one
 
-Use GitHub's private vulnerability reporting: open the
-[Security tab](https://github.com/christopherkarani/rv/security) and choose
-**Report a vulnerability**. Do not open a public issue or post details in
-Discord.
+Open the [Security tab](https://github.com/christopherkarani/rv/security) and
+choose **Report a vulnerability**. Please do not open a public issue for it.
 
-Please include:
+It helps to have:
 
-- the rv version (`rv --version`) and platform (macOS version or Linux distro)
-- the host agent and hook involved, if any
-- the smallest command, file path, or config that shows the problem
-- what rv did and what it should have done
+- the version (`rv --version`) and your system
+- the agent, and whether it ran in a box
+- the smallest command, file or setting that shows it
+- what rv did, and what it should have done
 
-## Supported versions
+## What counts
 
-Only the latest release gets security fixes. Upgrade by re-running the
-installer.
+- a harmful command or a read of a key file that rv stops in one spelling and
+  lets run in another
+- an error, a timeout or a damaged file that makes rv let something run that it
+  would have stopped
+- a real key where only its stand-in should be
+- a box that reaches your computer, your network or files outside its project
+- a file from a box that runs here without your yes
+- a download that rv installs although its release key did not sign it
 
-| Version | Supported |
-| ------- | --------- |
-| 0.2.x (latest) | Yes |
-| < 0.2 | No |
+[Section 12 of ARCHITECTURE.md](ARCHITECTURE.md#12-what-it-protects-against-honestly)
+says what rv does not protect against. What stands there is known, but a better
+idea for it is welcome as an issue.
 
-## Scope
+## Which versions
 
-In scope:
+Only the newest release gets fixes. The rv that was written in Swift ended with
+0.3.3.
 
-- gate bypasses: a destructive command or secret-file access that rv allows
-- fail-open behavior: errors, malformed input, or corrupt config that
-  produce `allow` instead of `deny` or `indeterminate`
-- secret exposure: real secret bytes reaching an agent, a log, or the audit
-  trail
-- isolation escapes: Seatbelt, Landlock, egress proxy, or microVM boundaries
-- forged or replayable allow-once codes, approvals, or audit entries
+## Checking a release by hand
 
-Out of scope:
-
-- commands rv is not designed to gate (see the rule packs)
-- attacks that require already running arbitrary code as your user outside
-  any agent session
-- denial of service against your own machine by your own user
-
-## Release integrity
-
-Every installer download is checked against the release's `SHA256SUMS`
-before anything is unpacked. On macOS each binary must also carry a valid
-Developer ID signature from rv's team (`release_team_id` in `install.sh`,
-`5V273URY46`), and every one but the Swift runtime dylib must pass
-Gatekeeper as notarized. Linux binaries carry no code signature, so the
-release workflow signs `SHA256SUMS` with an SSH key (`ssh-keygen -Y sign`,
-namespace `rv-release`) from the `RV_RELEASE_SSH_SIGNING_KEY` repository
-secret and publishes `SHA256SUMS.sig`. The installer pins the public half
-(`release_ssh_allowed_signers`) and refuses a release whose signature is
-invalid, or missing unless `RV_INSTALL_ALLOW_UNSIGNED=1`. Another team's
-signature is always refused; unsigned files only install with that
-override. v0.2.2 is the first release signed both ways. To check a release
-by hand:
+`SHA256SUMS` names every file of a release, and rv's release key signs it. The
+installer and `rv upgrade` check both by themselves. By hand, with the line
+`release_ssh_allowed_signers` from `install.sh`:
 
 ```sh
-printf '%s\n' "<release_ssh_allowed_signers from install.sh>" > allowed_signers
-ssh-keygen -Y verify -f allowed_signers -I rv-release -n rv-release \
+echo 'rv-release ssh-ed25519 ...' > signers
+ssh-keygen -Y verify -f signers -I rv-release -n rv-release \
   -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 ```
-
-Releases after v0.3.0 also carry GitHub build provenance (a Sigstore-signed
-record of the workflow run and commit that built each file):
-
-```sh
-gh attestation verify rvd-darwin-arm64 --repo christopherkarani/rv
-```
-
-## Design notes
-
-The threat model, boundary decisions, and audit evidence live in
-[`docs/security`](docs/security).

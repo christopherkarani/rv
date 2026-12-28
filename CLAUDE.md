@@ -1,53 +1,37 @@
-# rv — agent notes
+# rv: notes for agents
 
-Only what the checks cannot catch. `Scripts/preflight.sh` enforces the
-mechanical rules (value types, purity, module imports, file size, landmine
-corpus rows, dead references); run it and
-`Scripts/swift-6.4 test --filter <Target>Tests` before claiming done. Done claims follow VERIFY.md when it exists.
+[ARCHITECTURE.md](ARCHITECTURE.md) says how rv is built and why. Only what the
+compiler and the tests cannot catch is here.
 
-On a Mac, build and test through `Scripts/swift-6.4` or `Scripts/gate.sh`, not
-bare `swift`: builds from every worktree then share a few slots instead of
-exhausting its memory. "build-slot: waiting" means a queue, not a hang. Use
-`--filter`; the full suite runs in CI.
+## Judgment
 
-## Judgment the checks can't make
+- Errors, timeouts and panics in the guard end in a stop. Text that rv cannot
+  read runs and is logged. Hook code switches on the verdict; it never takes a
+  missing word for a yes.
+- Fix the reader or the rule, never the expectation: do not edit or delete a row
+  in `crates/rv-testkit/fixtures` or `crates/rv-guard/tests` to turn a test green.
+  A row whose answer is worse than rv's goes into `settled.json` with its reason.
+- A fix for a false stop must not let the harmful neighbour run. Each rule has
+  commands it must stop and look-alikes that must run; add both.
+- No modes, no questions, no codes. What rv stops, a person runs by hand.
+- Rules are written from the tools' own manuals. Do not copy them from another
+  guard's rule list.
+- rv never calls the part of Kingfisher that asks a service whether a key works.
+  That would send the key away.
+- rv never reads an agent's login.
+- rv lives in `~/.rv` and as `~/.local/bin/rv`. It never reads or writes
+  `~/.config/rv` or `~/.local/state/rv`: they were the Swift rv's.
 
-- Fail closed. Errors, timeouts and ambiguity end in deny or indeterminate,
-  never allow. A false-positive fix must not add a happy-path-only allow.
-- An unknown command (scan finished, nothing hit) is allow. Oversize input,
-  missing core packs or a spent budget is indeterminate, not deny.
-- Fix the matcher, never the expectation: do not rewrite a corpus
-  `expected`, delete a corpus row, or "simplify" an extracted regex or
-  walker to turn a test green.
-- Prove allow/deny in RVEngineTests / RVCorpusTests, not through a TTY.
-- Hook code switches on `Decision`; never infer allow from missing deny text.
-  A missing rv binary and a down rvd are different holes; handle both.
-- A host on observe (`rv host mode <host> observe`) never relaxes rv's
-  self-protection, rv's config dir, known secret files, or the commit check.
-  `rv observe on` has no floor, on purpose: nothing stops while it is on.
-- A type two modules need belongs in the lower module (usually RVDomain).
-- `description` is diagnostic text for logs and test failures. Text a person
-  reads goes through RVPresentation or `DisplayedText` (RVDomain), not a
-  `description`.
-- Never wipe `.build` or run `swift package clean` to prove a compile.
-- Every target treats warnings as errors. Fix the warning; when it must stay,
-  put `@diagnose(Group, as: warning, reason: "...")` on that one declaration
-  (it does not reach code inside `#expect`), never a module-wide flag.
-- Spec-named symbols are constraints: report a bad name, don't rename it.
+## Code
 
-## Swift 6.4
-
-House rules with rv examples: `docs/swift.md`. Preflight checks most of
-them and its failure message links to the section. Judgment left over:
-
-- In the decision core, throw a typed error and switch over every verdict
-  case; a `try?` or `default:` there must not be able to reach allow.
-- Shared state is `Mutex<State>` or an actor. Cleanup that must finish
-  (a permit burn, an unmount) runs inside `withTaskCancellationShield`,
-  behind `if #available(macOS 27, *)` in code that ships on macOS.
-- Do not enable default `MainActor` isolation or nonsending-by-default:
-  rvd moves work off actors on purpose.
-- A test that cannot run here uses `.enabled(if:)` or `try Test.cancel(...)`,
-  never a bare `return`.
-
-Vocabulary: `CONTEXT.md` (one meaning per term).
+- `unsafe` is forbidden, warnings are errors, and the hook has no `unwrap`.
+- One place for how rv looks: `crates/rv-cli/src/look`. Screens print nothing by
+  themselves.
+- Words a person reads are short, whole sentences.
+- `cargo test` must keep `SIGHUP`: two tests need it, so do not start it under
+  `nohup`.
+- Tests touch no home folder but their own, and need no network.
+- Made-up keys in tests are put together from parts, so that nobody's scanner
+  takes them for real ones.
+- This repository is public: no recorded commands, names, paths or keys of
+  anybody.

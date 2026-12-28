@@ -1,3 +1,0 @@
-# Date()/FileManager/ProcessInfo in RVDomain or RVPacks (inject them instead)
-# path count  (may shrink, never grow; regenerate with --rebaseline)
-Sources/RVPacks/PackRegistry.swift 1
