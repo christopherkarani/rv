@@ -1,502 +1,201 @@
 name: release
 
+# Makes the files of a release: Run workflow, on main. It builds, signs, has
+# Apple notarise the Mac's rv, installs the result on five computers, and
+# leaves it as a DRAFT on the releases page. Nobody can get it before a person
+# presses Publish there; that also makes the tag.
+#
+# Before it: a pull request that sets the version in Cargo.toml and says in
+# CHANGELOG.md what is new.
+#
+# A pull request with the label `try-release` runs all of it when the label is
+# put on, with a key that is thrown away, unsigned on the Mac, and makes no
+# draft. Put it on after changing this file or the scripts. It takes three Macs.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
+  pull_request:
+    types: [labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  # With the label, so that another one does not end a trial.
+  group: release-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IS_REAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
 
 jobs:
-  gate:
-    if: github.event_name != 'pull_request'
-    runs-on: macos-26
-    timeout-minutes: 120
+  ready:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'try-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      signed: ${{ steps.sign.outputs.signed }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Cache Swift toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/Library/Developer/Toolchains/swift-6.4-RELEASE.xctoolchain
-            ~/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain
-          key: swift-6.4-RELEASE-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install Swift 6.4
-        run: Scripts/install-official-swift-macos.sh
-
-      # Packages only, not compiled artifacts (see pr.yml: the Metal
-      # toolchain cryptex path is random per runner).
-      - name: Cache SwiftPM packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build/checkouts
-            ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            swiftpm-pkgs-hook-${{ runner.os }}-${{ runner.arch }}-
-
-      # RVIsolationTests run sharded exactly as in pr.yml: all 598 tests in
-      # one process collapse shared-runner throughput (blocking waits
-      # saturate the small pool and queueing spirals past any job timeout).
-      - name: Preflight + module tests
-        run: |
-          Scripts/gate.sh \
-            RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
-            RVHooksTests RVIPCTests RVPresentationTests \
-            RVThemeTests RVTUITests RVHistoryTests RVUndoTests RVAnalyticsTests \
-            RVMCPTests RVMCPCustodianCoreTests
-          # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
-          # so one slow-runner flake does not cost a whole release attempt.
-          Scripts/ci-retry-failed.py 'release gate' "$RUNNER_TEMP/xunit-release-gate" -- \
-            Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
-            --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
-
-      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
-      # the blocking runs and run in the non-blocking step after them, so a
-      # loaded runner cannot hold a release back.
-      - name: Isolation tests (A-E)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Isolation tests (F-M)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Isolation tests (N-Z)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
-
-      - name: Timing tests (non-blocking)
-        if: ${{ !cancelled() }}
-        run: |
-          Scripts/ci-timing-tests.sh run release \
-            Scripts/swift-6.4 test --skip-build --filter "$(Scripts/ci-timing-tests.sh pattern)"
-
-      # rv-guest-relay (micro-VM backend) is a static Linux binary built
-      # with zig's bundled musl.
-      - name: Install zig
-        run: brew install zig
-
-      - name: Bundle the PostHog project key
+      - id: version
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - name: On main, tested, described, and new
+        if: env.IS_REAL
         env:
-          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
-        run: Scripts/bundle-posthog-key.sh
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "A release is made from main."
+          tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          [ "$tested" -gt 0 ] || fail "The tests of $GITHUB_SHA have not passed (yet)."
+          release/notes.sh "$VERSION" > /dev/null || fail "CHANGELOG.md does not say what is new in $VERSION."
+          ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1 || fail "$VERSION is out already."
 
-      - name: Stage release binaries
-        run: Scripts/release.sh
-
-      # Before the proofs, so they run the hardened, signed binaries.
-      # Without the secrets the stage stays unsigned and the dry run shows
-      # what would run; repo variable RV_REQUIRE_SIGNED_RELEASE=1 makes
-      # missing secrets fail instead.
-      - name: Sign and notarize
-        id: sign
+  build:
+    needs: ready
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, names: macos-arm64 }
+          - { os: ubuntu-24.04, names: linux-arm64 linux-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # No cache: what goes out is built from what is in the repository.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
         env:
+          RV_POSTHOG_API_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.RV_POSTHOG_API_KEY || '' }}
+        run: |
+          release/build.sh ${{ matrix.names }}
+          # An artifact forgets which files are programs.
+          tar -cf build.tar -C release/out ${{ matrix.names }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.os }}
+          path: build.tar
+          retention-days: 3
+
+  sign:
+    name: sign and notarise
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-macos-15
+      - env:
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
-          # Optional: Developer ID provisioning profile for the approvals
-          # custodian (base64). Unset leaves RVApprovals.app unsigned with a
-          # warning; see Scripts/sign-macos.sh --help for the portal step.
-          RV_CUSTODIAN_PROVISIONING_PROFILE_B64: ${{ secrets.RV_CUSTODIAN_PROVISIONING_PROFILE_B64 }}
-          REQUIRE_SIGNED: ${{ vars.RV_REQUIRE_SIGNED_RELEASE }}
         run: |
-          set -euo pipefail
-          stage="$GITHUB_WORKSPACE/.build/release-stage"
-          if [ -n "${RV_CUSTODIAN_PROVISIONING_PROFILE_B64:-}" ]; then
-            profile_file="$(mktemp -d)/rv-custodian.provisionprofile"
-            printf '%s' "$RV_CUSTODIAN_PROVISIONING_PROFILE_B64" | base64 --decode > "$profile_file"
-            export RV_CUSTODIAN_PROVISIONING_PROFILE="$profile_file"
-          fi
-          if [ -n "$DEVELOPER_ID_APP" ] && [ -n "$MACOS_CERT_P12" ] && [ -n "$MACOS_CERT_PASSWORD" ] \
-            && [ -n "$NOTARY_KEY_ID" ] && [ -n "$NOTARY_ISSUER_ID" ] && [ -n "$NOTARY_KEY_P8" ]; then
-            Scripts/sign-macos.sh --keychain-from-env "$stage"
-            echo "signed=1" >> "$GITHUB_OUTPUT"
-          elif [ "$REQUIRE_SIGNED" = "1" ]; then
-            echo "::error::RV_REQUIRE_SIGNED_RELEASE=1 but signing secrets are missing"
-            exit 1
-          else
-            echo "::warning::signing secrets are not configured; this release stage is unsigned"
-            Scripts/sign-macos.sh --dry-run "$stage"
-            echo "signed=0" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: C hook process proof
-        env:
-          RV_C_HOOK_SKIP_RELEASE: "1"
-          RV_RELEASE_STAGE: ${{ github.workspace }}/.build/release-stage
-        run: Scripts/c-hook-proof.sh
-
-      - name: Isolated-HOME host attach
-        env:
-          RV_C_HOOK_SKIP_RELEASE: "1"
-          RV_RELEASE_STAGE: ${{ github.workspace }}/.build/release-stage
-        run: Scripts/host-attach-proof.sh
-
+          mkdir -p release/out && tar -xf build.tar -C release/out
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
+          # The secret holds the .p8 file in base64.
+          (umask 077 && printf %s "$NOTARY_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH")
+          release/sign-macos.sh
+          tar -cf build.tar -C release/out macos-arm64
       - uses: actions/upload-artifact@v4
         with:
-          # Not the ref's name: a branch can hold a slash, which an artifact name can't.
-          name: rv-macos-stage
-          path: .build/release-stage/
-          if-no-files-found: error
+          name: build-macos-15
+          path: build.tar
+          overwrite: true
+          retention-days: 3
 
-      - name: Rename release assets (darwin-arm64)
-        run: Scripts/release-assets.sh .build/release-stage release-assets darwin-arm64
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-assets-darwin-arm64
-          path: release-assets/
-          if-no-files-found: error
-
-  sequoia-smoke:
-    name: macos 15 smoke
-    runs-on: macos-15
-    needs: gate
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: rv-macos-stage
-          path: stage
-
-      - name: Load commands are macOS 15
-        run: |
-          set -euo pipefail
-          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-hook-local stage/rv-workspace-host stage/rv-judge; do
-            chmod 755 "$bin"
-            show="$(vtool -show-build "$bin")"
-            printf '%s\n' "$show" | grep -q 'minos 15.0' || {
-              printf 'sequoia: %s minos is not 15.0\n%s\n' "$bin" "$show" >&2
-              exit 1
-            }
-          done
-
-      - name: Signature verifies on Sequoia
-        if: needs.gate.outputs.signed == '1'
-        run: |
-          set -euo pipefail
-          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-hook-local stage/rv-workspace-host stage/rv-pty-claim stage/rv-judge; do
-            codesign --verify --strict --verbose=2 "$bin"
-            details="$(codesign -dvv "$bin" 2>&1)"
-            case "$details" in
-              *"Authority=Developer ID Application:"*"(runtime)"*|*"(runtime)"*"Authority=Developer ID Application:"*) ;;
-              *) printf 'sequoia: %s is not hardened Developer ID code\n' "$bin" >&2; exit 1 ;;
-            esac
-            verdict="$(spctl -a -t open --context context:primary-signature -vv "$bin" 2>&1)" || {
-              printf 'sequoia: Gatekeeper rejects %s\n%s\n' "$bin" "$verdict" >&2; exit 1; }
-            printf '%s\n' "$verdict" | grep -Fqx -- "$bin: accepted" || {
-              printf 'sequoia: Gatekeeper rejects %s\n%s\n' "$bin" "$verdict" >&2; exit 1; }
-            printf '%s\n' "$verdict" | grep -Fqx -- "source=Notarized Developer ID" || {
-              printf 'sequoia: Gatekeeper rejects %s\n%s\n' "$bin" "$verdict" >&2; exit 1; }
-          done
-          if [ -f stage/libswiftCompatibilitySpan.dylib ]; then
-            codesign --verify --strict --verbose=2 stage/libswiftCompatibilitySpan.dylib
-          fi
-
-      - name: Swift binaries load on Sequoia
-        run: |
-          set -euo pipefail
-          stage/rv-cli --help > /tmp/rv-cli-help.txt
-          grep -q 'undo' /tmp/rv-cli-help.txt
-          stage/rvd --version > /tmp/rvd-version.txt
-          grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' /tmp/rvd-version.txt
-          set +e
-          stage/rv-workspace-host > /tmp/rv-host-usage.txt 2>&1
-          host_status=$?
-          set -e
-          test "$host_status" -eq 2
-          grep -q 'usage: rv-workspace-host --workspace' /tmp/rv-host-usage.txt
-          # `rv test` exits 1 on a deny. Robot JSON is rv.test.v1 and does not echo the command.
-          set +e
-          stage/rv-cli test --robot 'git reset --hard' > /tmp/rv-test.json 2> /tmp/rv-test.err
-          test_status=$?
-          set -e
-          test "$test_status" -eq 0 -o "$test_status" -eq 1
-          grep -q 'rv.test.v1' /tmp/rv-test.json
-          if grep -E 'Symbol not found|Library not loaded' /tmp/rv-test.err; then
-            exit 1
-          fi
-
-  # Built on Ubuntu 22.04 (glibc 2.35), the oldest base the official Swift
-  # tarball supports here: the binaries link the system glibc, libstdc++,
-  # libcurl and libsqlite3, so the build base sets the oldest distro that
-  # can run them. install.sh refuses below linux_glibc_min, and the stage
-  # smoke below fails a build whose GLIBC_ symbols need more than that.
-  linux:
-    name: linux ${{ matrix.target }}
-    if: github.event_name != 'pull_request'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            target: linux-x86_64
-          - runner: ubuntu-22.04-arm
-            target: linux-aarch64
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Cache official Swift Linux tarball
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/swift
-          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu22.04-${{ runner.arch }}
-
-      - name: Cache SwiftPM packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build/checkouts
-            ~/.cache/org.swift.swiftpm
-          key: swiftpm-pkgs-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}
-          restore-keys: |
-            swiftpm-pkgs-release-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Tarball runtime deps (not apt swift)
-        run: |
-          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev \
-            libedit2 libgcc-11-dev libncurses-dev libpython3-dev \
-            libsqlite3-0 libsqlite3-dev libstdc++-11-dev libxml2-dev \
-            libz3-dev pkg-config tzdata zip unzip zlib1g-dev file \
-            musl-tools cpio
-          if dpkg-query -W -f='${Status}\n' swift swiftlang 2>/dev/null \
-            | grep -q 'install ok installed'; then
-            printf 'release: apt swift/swiftlang is present; refuse\n' >&2
-            exit 1
-          fi
-
-      - name: Install official Swift 6.4 Linux tarball
-        run: |
-          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
-          echo "$bin" >> "$GITHUB_PATH"
-          echo "Official tarball bin: $bin"
-
-      - name: Confirm official Swift 6.4
-        run: |
-          swift --version
-          pin="$(tr -d '[:space:]' < .swift-version)"
-          swift --version | head -n 1 | grep -Eq "Swift version ${pin}( |$)"
-
-      - name: Bundle the PostHog project key
-        env:
-          RV_POSTHOG_API_KEY: ${{ secrets.RV_POSTHOG_API_KEY }}
-        run: Scripts/bundle-posthog-key.sh
-
-      - name: Stage release binaries
-        run: Scripts/release.sh
-
-      - name: Linux stage smoke
-        run: |
-          set -euo pipefail
-          stage=.build/release-stage
-          for bin in rv rv-cli rvd rv-workspace-host rv-isolation-exec rv-mcp-custodian rv-microvm; do
-            file "$stage/$bin"
-            file "$stage/$bin" | grep -q 'ELF'
-            case "${{ matrix.target }}" in
-              linux-x86_64) file "$stage/$bin" | grep -q 'x86-64' ;;
-              linux-aarch64) file "$stage/$bin" | grep -q 'ARM aarch64' ;;
-            esac
-          done
-          # A box's VM starts with these two programs. It has no libraries yet.
-          mkdir /tmp/init
-          (cd /tmp/init && cpio -id --quiet) < "$stage/rv-guest-init.cpio"
-          for part in init rv-guest-relay; do
-            file "/tmp/init/$part" | grep -q 'statically linked' || { echo "::error::$part in rv-guest-init.cpio is not static"; file "/tmp/init/$part"; exit 1; }
-            case "${{ matrix.target }}" in
-              linux-x86_64) file "/tmp/init/$part" | grep -q 'x86-64' ;;
-              linux-aarch64) file "/tmp/init/$part" | grep -q 'ARM aarch64' ;;
-            esac
-          done
-          "$stage/rv-microvm" --help > /tmp/rv-microvm-help.txt || { echo "::error::rv-microvm --help exited $?"; cat /tmp/rv-microvm-help.txt; exit 1; }
-          "$stage/rv-cli" --help > /tmp/rv-cli-help.txt || { echo "::error::rv-cli --help exited $?"; cat /tmp/rv-cli-help.txt; exit 1; }
-          grep -q 'undo' /tmp/rv-cli-help.txt || { echo '::error::smoke check failed: grep -q undo /tmp/rv-cli-help.txt'; cat /tmp/rv-cli-help.txt; exit 1; }
-          "$stage/rvd" --version > /tmp/rvd-version.txt || { echo "::error::rvd --version exited $?"; exit 1; }
-          grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' /tmp/rvd-version.txt || { echo '::error::smoke check failed: rvd --version is not a bare version (a test build says more)'; cat /tmp/rvd-version.txt; exit 1; }
-          # No daemon and no hook-local evaluator beside the hook: it fails
-          # closed. With XDG_RUNTIME_DIR off the uid-derived path the miss is a
-          # connection failure, which asks the human (6f2feb0d); a deny is fine
-          # too. It must never allow. The staged rv-hook-local (#751) would
-          # answer a plain `ls` itself when rvd is down, which is its job, so
-          # the hook runs from a copy of the stage without it.
-          tmp_run="$(mktemp -d)"
-          bare="$(mktemp -d)"
-          cp -p "$stage"/* "$bare"/ 2>/dev/null || true
-          rm -f "$bare/rv-hook-local"
-          printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
-            | HOME=/tmp XDG_RUNTIME_DIR="$tmp_run" "$bare/rv" hook --host claude > /tmp/hook-out.json || { echo "::error::rv hook exited $?"; cat /tmp/hook-out.json; exit 1; }
-          grep -Eq '"permissionDecision":"(deny|ask)"' /tmp/hook-out.json || { echo '::error::smoke check failed: hook did not fail closed'; cat /tmp/hook-out.json; exit 1; }
-
-      # The newest GLIBC_ symbol version any staged binary or library needs
-      # must not exceed install.sh's floor, or the installer would let a
-      # host install binaries its loader cannot run.
-      - name: glibc floor matches install.sh
-        run: |
-          set -euo pipefail
-          stage=.build/release-stage
-          floor="$(sed -n 's/^linux_glibc_min="\([0-9.]*\)"$/\1/p' install.sh)"
-          test -n "$floor"
-          needed="$(for f in "$stage"/rv "$stage"/rv-cli "$stage"/rvd "$stage"/rv-workspace-host \
-              "$stage"/rv-isolation-exec "$stage"/rv-mcp-custodian "$stage"/rv-microvm "$stage"/*.so; do objdump -T "$f"; done \
-            | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
-          cxx="$(for f in "$stage"/rv-cli "$stage"/rvd "$stage"/rv-microvm "$stage"/*.so; do objdump -T "$f"; done \
-            | { grep -o 'GLIBCXX_[0-9][0-9.]*' || true; } | sed 's/^GLIBCXX_//' | sort -uV | tail -n 1)"
-          {
-            echo "### Linux runtime requirements (${{ matrix.target }})"
-            echo ""
-            echo "- glibc: $needed (install.sh floor $floor)"
-            echo "- libstdc++ GLIBCXX: ${cxx:-none}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          top="$(printf '%s\n%s\n' "$needed" "$floor" | sort -V | tail -n 1)"
-          if [ "$top" != "$floor" ]; then
-            echo "::error::staged binaries need glibc $needed, above install.sh linux_glibc_min=$floor"
-            exit 1
-          fi
-
-      - name: Rename release assets
-        run: Scripts/release-assets.sh .build/release-stage release-assets ${{ matrix.target }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-assets-${{ matrix.target }}
-          path: release-assets/
-          if-no-files-found: error
-
-  install-smoke:
-    name: install smoke (${{ matrix.asset }})
-    needs: [gate, linux]
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            asset: darwin-arm64
-          - runner: ubuntu-24.04
-            asset: linux-x86_64
-          - runner: ubuntu-24.04-arm
-            asset: linux-aarch64
-          # The build base itself: proves the floor by running on it.
-          - runner: ubuntu-22.04
-            asset: linux-x86_64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-assets-${{ matrix.asset }}
-          path: assets
-
-      # The exact install.sh that publish will attach, against the exact
-      # renamed assets, on every target: a verifier/asset mismatch fails
-      # the release before anything is published.
-      - name: One-line install smoke
-        run: sh Scripts/install-smoke.sh --local install.sh assets
-
-  publish:
-    name: publish release
-    if: github.event_name == 'push'
-    needs: [gate, sequoia-smoke, linux, install-smoke]
+  pack:
+    needs: [build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: builds
+      - name: Pack, and sign the list of files
+        env:
+          RV_RELEASE_SSH_SIGNING_KEY: ${{ secrets.RV_RELEASE_SSH_SIGNING_KEY }}
+        run: |
+          mkdir -p release/out
+          for build in builds/*/build.tar; do tar -xf "$build" -C release/out; done
+          if [ -z "$IS_REAL" ]; then
+            ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+            export RV_RELEASE_SSH_SIGNING_KEY; RV_RELEASE_SSH_SIGNING_KEY=$(cat "$RUNNER_TEMP/key")
+            sed -i "s|^release_ssh_allowed_signers=.*|release_ssh_allowed_signers=\"rv-release $(cut -d ' ' -f 1,2 "$RUNNER_TEMP/key.pub")\"|" release/install.sh
+          fi
+          release/pack.sh
+          RV_REQUIRE_SIGNED_RELEASE=1 release/sign-sums.sh release/out/assets
+          ls -l release/out/assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: release/out/assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: assets
+      - run: SIGNED=$IS_REAL release/try.sh "$PWD/assets"
+
+  draft:
+    needs: [ready, try]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.try.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
-      # Build provenance: a Sigstore-signed statement that these assets came
-      # from this workflow run and commit.
       id-token: write
       attestations: write
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-assets-*
+          name: assets
           path: assets
-          merge-multiple: true
-
-      - name: Attach install script and checksums
-        run: |
-          set -euo pipefail
-          cp install.sh assets/install.sh
-          (cd assets && sha256sum -- * > SHA256SUMS)
-
-      # Linux downloads carry no code signature, so SHA256SUMS is signed with
-      # an SSH key (ssh-keygen -Y, namespace rv-release) from the
-      # RV_RELEASE_SSH_SIGNING_KEY secret, published as SHA256SUMS.sig.
-      # install.sh pins the public half (release_ssh_allowed_signers); once
-      # it does, this step fails without the secret or with another key, so
-      # no release ships that every installer would refuse. Without the
-      # secret and the pin it is skipped with a notice.
-      - name: Sign SHA256SUMS
-        env:
-          RV_RELEASE_SSH_SIGNING_KEY: ${{ secrets.RV_RELEASE_SSH_SIGNING_KEY }}
-          RV_REQUIRE_SIGNED_RELEASE: ${{ vars.RV_REQUIRE_SIGNED_RELEASE }}
-        run: |
-          set -euo pipefail
-          Scripts/release-sign-sums.sh assets install.sh
-          ls -l assets
-
-      # Anyone can check a download with
-      #   gh attestation verify <file> --repo christopherkarani/rv
-      # It never blocks a release: the assets are already signed and summed.
-      - name: Attest build provenance
-        continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+      # Whoever wants to can check where a file was built:
+      #   gh attestation verify FILE --repo christopherkarani/rv
+      - uses: actions/attest-build-provenance@v2
         with:
           subject-path: assets/*
-
-      - name: Create or update GitHub release
+      - name: Leave a draft
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ready.outputs.version }}
         run: |
-          set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" assets/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" assets/* \
-              --title "$GITHUB_REF_NAME" --generate-notes
+          # An earlier try left one.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
+            gh release delete "v$VERSION" --yes
           fi
-
-  curl-e2e:
-    name: curl install e2e (${{ matrix.asset }})
-    needs: [publish]
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            asset: darwin-arm64
-          - runner: ubuntu-24.04
-            asset: linux-x86_64
-          - runner: ubuntu-24.04-arm
-            asset: linux-aarch64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-
-      # Backstop behind install-smoke: the real public URL, including the
-      # rykanv.com redirect and latest/download resolution, minutes after
-      # publish. Fails the workflow visibly if the live path regressed.
-      - name: Live one-line install
-        run: sh Scripts/install-smoke.sh --live https://rykanv.com/install
+          release/notes.sh "$VERSION" > notes.md
+          gh release create "v$VERSION" assets/* --draft --target "$GITHUB_SHA" \
+            --title "rv $VERSION" --notes-file notes.md
+          echo "rv $VERSION waits as a draft: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

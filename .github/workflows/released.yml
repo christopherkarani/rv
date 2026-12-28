@@ -1,0 +1,25 @@
+name: released
+
+# Once a release is out: gets it the way everybody does.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          signed=$([ "$RUNNER_OS" = macOS ] && echo 1 || echo)
+          SIGNED=$signed release/try.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"

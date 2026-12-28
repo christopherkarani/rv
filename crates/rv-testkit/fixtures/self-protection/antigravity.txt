@@ -1,0 +1,7 @@
+== rv secrets set STRIPE_KEY
+exit 0
+stdout {"decision":"deny","reason":"✕ rv stopped this · agents can't change rv's settings\n  rv secrets set STRIPE_KEY\n  Safer  rv secrets set --help\nDon't retry it or reword it. Only Sam can run it: ask them to run  rv secrets set STRIPE_KEY.\nrv why explains it."}
+
+== echo uninstall | xargs rv
+exit 0
+stdout {"decision":"deny","reason":"✕ rv stopped this · agents can't change rv's settings\n  echo uninstall | xargs rv\nDon't retry it or reword it. Only Sam can run it, in their own terminal. Don't split it into steps either.\nrv why explains it."}

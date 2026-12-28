@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a new rule, pack, agent integration, or improvement.
+description: Suggest a new rule, another agent, or an improvement.
 labels: [enhancement]
 body:
   - type: textarea

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box browser</title>
+<style nonce="NONCE">/* window.css */</style></head>
+<body><header><b>Box browser</b>
+<button id="back" class="quiet" aria-label="Back" hidden>←</button>
+<form id="go"><input id="url" aria-label="Address" readonly spellcheck="false" autocomplete="off"></form>
+<span id="who" role="status"></span>
+<button id="cancel" class="quiet" hidden>Cancel</button><button id="drive" hidden>Take over</button></header>
+<main id="view"><p id="empty">Waiting for the box's screen</p>
+<div id="page" hidden><canvas id="screen" width="2" height="2" role="img" aria-label="The box browser's screen"></canvas>
+<span id="cur" aria-hidden="true" hidden><svg viewBox="0 0 16 22"><path d="M1 1v16l4-4 3 7 3-1-3-7h6z" fill="#52a8ff" stroke="#fff"/></svg></span>
+<textarea id="keys" aria-label="Keys for the box's browser" autocapitalize="off" autocomplete="off" spellcheck="false" tabindex="-1"></textarea></div></main>
+<footer><span id="cap"></span><span id="sites"></span></footer>
+<dialog id="ask"><p id="asked"></p><input id="reply" aria-label="Answer"><div><button id="no" class="quiet">Cancel</button><button id="yes">OK</button></div></dialog>
+<script nonce="NONCE">/* window.js */</script></body></html>

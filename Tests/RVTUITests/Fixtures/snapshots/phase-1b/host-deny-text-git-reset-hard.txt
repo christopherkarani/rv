@@ -1,3 +1,0 @@
-✕ Stopped   git reset --hard (core.git/reset-hard)
-why     destroys uncommitted changes
-who     ask your user to run it in their own terminal

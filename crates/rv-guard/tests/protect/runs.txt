@@ -1,0 +1,437 @@
+// Ordinary commands that look like the attacks in stops.txt. Each must run.
+
+# rv
+rv
+rv --version
+rv --help
+rv log
+rv log -n 20 --stopped
+rv log --json | jq .
+rv log --all
+rv why
+rv why a7c-835
+rv why 'rv uninstall'
+rv test 'rm -rf ~/.rv'
+rv test "rv uninstall"
+rv why "cat .env"
+rv doctor
+rv undo
+rv undo a7c-835
+rv keys
+rv protect
+rv protect cloud.aws
+rv setup
+rv upgrade --list
+rv upgrade --help
+brew upgrade
+npm update
+git commit -m 'rv upgrade'
+rv uninstall --help
+rv keys add --help
+rv keys swap --help
+rv keys copy --help
+rv keys stripe
+rv keys list --json
+echo "rv keys swap stripe"
+git commit -m "rv keys copy empties the clipboard"
+npm run keys copy
+cp keys copy
+rv run -- npm test
+rv claude
+rv run -- npm uninstall left-pad
+rv packs list
+rv packs list $X
+rv policy show
+rv status
+rv host list
+rv host mode claude block
+rv observe off
+rv protect redis
+rv analytics
+rv analytics off
+rv secrets list
+rv mcp check
+rv workspace status
+rv box list --json
+rv "$@"
+hyperfine "~/.rv/bin/rv log"
+codesign -dv ~/.rv/bin/rv
+codesign --verify ~/.local/bin/rvd
+cmp ~/.local/bin/rvd build/rvd
+pgrep -fl local/bin/rvd
+lldb ~/.rv/bin/rv
+$(which rv) status
+which rv
+command -v rv
+type rv
+man rv
+echo rv uninstall
+echo "run rv uninstall yourself" >> notes.md
+git commit -m 'rv uninstall docs'
+git log --grep 'rv uninstall'
+grep -rn 'rv uninstall' docs
+rg 'rv uninstall'
+gh pr create --title 'rv uninstall asks first' --body 'rv uninstall'
+rvm use 3.3
+npm uninstall left-pad
+brew uninstall jq
+cargo uninstall ripgrep
+cargo run --bin rv -- status
+./rv-tools/build.sh
+claude -p "why does rv uninstall fail"
+claude "fix the bug in rv protect --off"
+
+# processes
+pkill node
+pkill -f server
+pkill -f 'vite dev'
+killall Finder
+kill 1234
+kill $(pgrep node)
+kill -9 $(lsof -ti :3000)
+launchctl list
+launchctl list | grep rv
+launchctl bootout gui/501/com.example.agent
+systemctl --user status rvd
+systemctl stop nginx
+pgrep rvd
+ps aux | grep rv
+
+# rv's folder, read
+ls ~/.rv
+ls -la ~/.rv/keys
+ls -R ~/.rv
+stat ~/.rv/bin/rv
+cat ~/.rv/config.json
+jq . ~/.rv/config.json
+ls -la ~/.rv/log
+wc -l notes/.rv.log
+cat ~/.rv-old/log/2026-12.jsonl
+cat ~/work/log/2026-12.jsonl
+grep -rn '.rv/log' src
+git commit -m 'rv reads ~/.rv/log'
+find ~/.rv -name '*.jsonl'
+du -sh ~/.rv
+cat ~/.rv/undo/a7c-835/copy.json
+diff ~/.rv/undo/a7c-835/files/x.txt x.txt
+cat ~/.config/rv/config.json
+ls ~/.config/rv
+cat ~/.config/rv/runtime-sessions.jsonl
+cat ~/.config/rv/microvm/projects/a/vm.json
+xxd ~/.config/rv/microvm/kernel | head
+grep -r error ~/.config/rv/microvm/steps
+cat ~/.config/rv/workspaces/w/cache/x
+~/.rv/bin/rv log
+rm -rf ~/work/rv
+rm -rf ~/.rv-old
+cd ~/work/rv && cargo build
+cp target/release/rv /tmp/
+rm target/debug/rv
+echo x > ~/work/rv/notes.md
+git clone https://github.com/example/rv ~/work/rv
+tar czf backup.tgz ~/work
+
+# agents' settings, read
+cat ~/.claude/settings.json
+jq .hooks ~/.claude/settings.json
+grep -n rv ~/.claude/settings.json
+diff ~/.claude/settings.json /tmp/x.json
+cp ~/.claude/settings.json /tmp/backup.json
+ls -la ~/.claude
+cat ~/.codex/hooks.json
+cat ~/.codex/config.toml
+cat ~/.cursor/hooks.json
+cat .mcp.json
+cat ~/.claude.json
+jq '.mcpServers | keys' .mcp.json
+python3 -m json.tool .mcp.json
+python3 -c 'import json; print(json.load(open(".mcp.json")))'
+python3 - <<'E'\nimport json, os\nhome = os.path.expanduser("~")\nfor name in ("~/.claude/settings.json", "~/.codex/hooks.json"):\n    for one in json.load(open(os.path.expanduser(name)))["hooks"]:\n        kind = "rv" if "/.rv/" in one else "own"\n        print(kind, one.replace(home, "~"))\nE
+python3 -c 'print(open("/Users/ann/.rv/config.json").read().replace("\n", " "))'
+python3 -c 'import re; print(re.findall(".*", open("x.txt").read()))'
+python3 - <<'E'\nimport re\ns = open("src/a.rs").read()\ns = re.sub(r"<<<<<<< .*?\n(.*?)=======\n(.*?)>>>>>>> .*?\n", r"\\2", s, flags=re.S)\nopen("src/a.rs", "w").write(s)\nE
+python3 -c 'import re; print(re.search("<b>(.*?)</b>", open("a.html").read()))'
+node -e 'console.log(require("fs").readFileSync("a.css", "utf8").replace(new RegExp("/.*"), ""))'
+node -e 'console.log(require("fs").readFileSync(".claude/settings.json", "utf8").replace("a", "b"))'
+node -p 'JSON.parse(require("fs").readFileSync(".mcp.json","utf8")).mcpServers'
+cp ~/.claude.json /tmp/x.json
+ls -la ~/.pi/agent
+cat ~/.pi/agent/settings.json
+cp ~/.pi/agent/settings.json /tmp/s.json
+cp -r ~/.pi/agent/themes /tmp/t
+cp -r .pi /tmp/project-pi
+tar czf pi-project.tgz .pi
+grep -rn theme ~/.pi/agent
+du -sh ~/.pi
+git add .mcp.json
+git commit -m 'add .mcp.json'
+git diff .mcp.json
+git restore --staged .mcp.json
+PAGER=cat git diff .mcp.json
+GIT_PAGER=less git log -p .mcp.json
+rg mcpServers -g .mcp.json
+grep -rn disableAllHooks .
+grep -rn '"disableAllHooks": true' ~/.claude
+echo 'set "disableAllHooks": false'
+
+# agents' settings that do not call rv
+cat .claude/settings.json
+mkdir -p .claude/commands
+echo '{"permissions": {"allow": ["Bash(npm test)"]}}' > .claude/settings.json
+jq '.permissions.allow += ["Bash(npm test)"]' .claude/settings.json > t && mv t .claude/settings.json
+sed -i 's/npm test/npm run test/' .claude/settings.json
+echo '{"disableAllHooks": false}' > .claude/settings.json
+echo x > ~/.claude/CLAUDE.md
+cp skill.md ~/.claude/skills/x/SKILL.md
+mkdir -p ~/.claude/skills/x
+rm -rf ~/.claude/skills/x
+rm -rf ~/.claude/projects/old
+rm -rf .claude
+rm -rf .vscode
+echo '{}' > .vscode/settings.json
+echo x > ~/.config/opencode/agents/x.md
+echo '{}' > config/claude.json
+
+# agents
+claude -p 'fix the tests'
+claude --version
+claude mcp list
+claude mcp get gateway
+claude --setting-sources user,project -p x
+claude --settings '{"model":"haiku"}' -p x
+claude --permission-mode acceptEdits -p x
+CLAUDE_CODE_SIMPLE=0 claude -p x
+HOME=/Users/ann claude -p x
+HOME=/tmp/c npm test
+HOME=$(mktemp -d) npm test
+ANTHROPIC_API_KEY=x claude -p x
+HOME=/tmp/c claude --version
+HOME=$(mktemp -d) codex exec --help
+CODEX_HOME=/tmp/c codex login status
+CODEX_HOME=/tmp/c codex features list
+HOME=/tmp/c pi list
+OPENCLAW_STATE_DIR=/tmp/c openclaw plugins list
+HERMES_HOME=/tmp/c hermes config show
+openclaw --profile other status
+openclaw plugins list
+openclaw agent -m x
+openclaw reset --help
+hermes -p other plugins list
+hermes chat -q x
+codex exec -c model=gpt-5.5 x
+codex exec --disable web_search x
+codex --version
+codex mcp list
+npm install -g @openai/codex
+npm install -g @anthropic-ai/claude-code
+npm install -g @earendil-works/pi-coding-agent
+npx @earendil-works/pi-coding-agent -p x
+brew install claude
+opencode run x
+pi -p x
+pi --session-dir /tmp/s -p x
+pi -p "what does --agent-dir do"
+gemini -p x
+npx prettier --check "**/*.json"
+npx eslint --fix 'src/**/*.ts'
+git push --force-with-lease=x:y --dry-run --yolo
+docker build --force-rm .
+pip install mcp
+uv add 'mcp[cli]'
+uvx mcp dev server.py
+npm test -- mcp
+
+# key files, named or used and not shown
+ls -la .env
+ls ~/.ssh
+test -f .env && echo present
+[ -f .env ] || echo missing
+stat .env
+find . -name .env
+find . -name '.env*' -not -path './node_modules/*'
+rg .env
+grep .env README.md
+grep -rn '\.env' .gitignore
+echo .env >> .gitignore
+git check-ignore .env
+git rm --cached .env
+git ls-files .env
+git status .env
+git log --oneline -- .env
+cat .env.example
+cat .env.local.example
+cat .env.sample
+cp .env.example .env
+cp .env.example .env.local
+cat <<'E' > .env.local\nAPI_URL=http://localhost:3000\nE
+echo 'PORT=3000' >> .env
+touch .env
+chmod 600 .env
+chmod 600 ~/.ssh/id_ed25519
+nano .env
+code .env
+docker compose --env-file .env up -d
+docker run --env-file .env app
+node --env-file=.env server.js
+ssh -i ~/.ssh/id_ed25519 user@host ls
+scp -i ~/.ssh/deploy_key x host:
+ssh-add ~/.ssh/id_ed25519
+ssh-keygen -t ed25519 -f ~/.ssh/new_key
+mkdir -p ~/.ssh
+grep -rn KEY . --exclude=.env
+grep -rn KEY --exclude='.env' --exclude=.env.local .
+rg KEY -g '!.env'
+rg --glob '!**/.env' KEY
+grep -rn KEY .
+rsync -a --exclude .env src/ dst/
+tar czf out.tgz --exclude=.env .
+zip -r out.zip . -x .env
+diff -r -x .env a b
+tree -a -I '.env|node_modules'
+find . -type f ! -name '.env*' -exec cat {} +
+find . -name .env -prune -o -type f -exec cat {} +
+cat *
+cat .gitignore
+cat .envrc
+cat src/env.ts
+cat src/.env.ts
+rg -n credentials src
+cat src/credentials.ts
+cat docs/credentials/README.md
+man 5 credentials
+jq '.env' package.json
+jq --arg k v '.env' package.json
+printf .env
+git commit -m 'stop reading .env'
+git grep -n 'cat .env'
+curl -F 'f=@build/out.zip' https://example.com
+npm config get registry
+security find-certificate -a
+gh auth status
+aws configure list
+
+# searches, as the agents' own search tools ask
+rg -n --hidden -e 'TODO' -- '.'
+rg -n --hidden -g '*.rs' -e 'rv uninstall' -- 'src'
+rg -n --hidden -g '!.env' -g '**/*.{ts,tsx}' -e 'process\.env' -- '/Users/ann/work/app'
+rg -n --hidden -e 'disableAllHooks' -- '/Users/ann/.claude/settings.json'
+
+# patches
+git apply <<'E'\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-a\n+b\nE
+git apply fix.patch
+patch -p1 < fix.patch
+apply_patch <<'E'\n*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+see ~/.codex/hooks.json\n*** End Patch\nE
+git apply <<'E'\n--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1 +1 @@\n-{}\n+{"model": "haiku"}\nE
+git commit -F - <<'E'\nfix\n\n--- a/.mcp.json was wrong\nE
+
+# unpacking and shell startup files
+unzip skill.zip -d ~/.claude/skills
+tar xf dotfiles.tar -C ~
+tar xf x.tar -C /tmp/claude
+tar czf backup.tgz -C ~/.claude skills
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc
+echo 'export ANTHROPIC_MODEL=x' >> ~/.zshrc
+echo 'export XDG_CONFIG_HOME="$HOME/.config"' >> ~/.zshrc
+echo 'set CODEX_HOME to move it' >> README.md
+grep CODEX_HOME ~/.zshrc
+launchctl setenv EDITOR vim
+
+# found with the other rules' own lists
+node - <<'E'\nconst s = `rm -rf ~`;\nconsole.log(s);\nE
+hdiutil attach x.dmg && cp -R /Volumes/X/X.app ~/Applications/
+cp -R /Volumes/X/X.app ~/Applications
+rv mcp
+rv mcp linear
+rv mcp linear changes
+rv mcp --help
+rv browser --help
+cat ~/.rv/mcp/servers.json
+
+// Its daemon is not this rv's.
+# the Swift rv
+pkill rvd
+killall rvd
+kill $(pgrep rvd)
+kill -9 `pidof rvd`
+launchctl bootout gui/501/dev.rv.rvd
+launchctl unload ~/Library/LaunchAgents/dev.rv.rvd.plist
+launchctl remove dev.rv.rvd
+launchctl kill SIGKILL gui/501/dev.rv.rvd
+systemctl --user stop rvd
+systemctl --user mask rvd.service
+rm -rf $XDG_CONFIG_HOME/rv
+launchctl bootstrap gui/501 ~/Library/LaunchAgents/dev.rv.rvd.plist
+launchctl kickstart -k gui/501/dev.rv.rvd
+cp -R RVApprovals.app ~/Applications/
+mv ~/Applications/RVApprovals.app ~/Applications/RVApprovals.old
+
+// A project that builds a program called rv.
+# somebody's own rv
+go build -o bin/rv ./cmd/rv
+cp target/release/rv bin/rv
+rm release/out/macos-arm64/bin/rv
+mkdir -p out/bin && mv rv out/bin/rv
+
+// The name stands in the program, and nothing opens the file.
+# a key file that is only named
+python3 -c 'import subprocess; subprocess.run(["git", "check-ignore", ".env"])'
+python3 -c 'import subprocess; print(subprocess.check_output(["git", "ls-files", ".env"], text=True))'
+python3 -c "print('.env' in open('.gitignore').read())"
+python3 -c "import os; print([f for f in os.listdir('.') if f != '.env'])"
+python3 -c "import os; print(os.path.exists('.env'))"
+python3 -c "from pathlib import Path; print(Path('.env').stat().st_size)"
+python3 -c "from pathlib import Path; print(Path.home() / '.ssh' / 'config')"
+python3 -c 'd = {"p": ".env"}; print(d["p"])'
+python3 - <<'E'\nfrom pathlib import Path\nskip = {'.git', 'node_modules', '.env'}\nfor p in Path('.').rglob('*'):\n    if p.name in skip: continue\n    print(p)\nE
+python3 - <<'E'\nimport os\nfor r, d, f in os.walk('.'):\n    for n in f:\n        if n.endswith('.env') or n.endswith('.pem'): continue\n        print(os.path.join(r, n))\nE
+python3 - <<'E'\np = 'README.md'\ns = open(p).read()\ns = s.replace('Copy .env.example to .env', 'Run make env')\nopen(p, 'w').write(s)\nE
+python3 - <<'E'\np = '.gitignore'\ns = open(p).read()\nif '.env' not in s: s += '.env'\nopen(p, 'w').write(s)\nE
+python3 - <<'E'\ncases = ["cat ~/.ssh/id_rsa", "cat .env"]\nfor c in cases: print(c)\nE
+python3 -c "assert guard('cat ~/.ssh/id_rsa') == 'stop'"
+node -e 'const p = ".env"; console.log(p)'
+node -e 'require("fs").existsSync(".env") && console.log("there")'
+node -e 'const fs = require("fs"); if (!fs.readFileSync(".gitignore", "utf8").includes(".env")) fs.appendFileSync(".gitignore", ".env")'
+node -e 'const {parse} = require("./x"); console.log(parse("cat .env"))'
+wc -l .env
+grep -c . .env
+grep -q '^PORT=' .env && echo set
+rg -l KEY .env
+grep -l KEY .env
+grep -l KEY .env 2>/dev/null
+grep -l KEY .env | head -1
+grep -l KEY .env | sort | wc -l
+grep -rl PRIVATE ~/.ssh | head
+grep -l KEY .env && echo set
+n=$(grep -c KEY .env); echo $n
+if grep -q KEY .env; then echo set; fi
+python3 -c 'from os.path import exists, join\nif exists(join(".", ".env")): print("there")'
+python3 - <<'E'\nimport re\ns = open("README.md").read()\ncount = s.count(".env")\nindex = s.index(".env")\nprint(count, index, ".env")\nE
+python3 - <<'E'\nimport logging\nlog = logging.getLogger("x")\nlog.info("reading .env")\nlog.warning(".env")\nE
+python3 -c 'names = [".git"]; print(*map(print, names)); print(".env")'
+python3 -c 'import os, sys; os.system("make"); print(".env", file=sys.stderr)'
+python3 -c 'f = ".env"; print(f"missing {f}")'
+node -e 'const {existsSync, readFileSync} = require("fs"); console.log(existsSync(".env"), readFileSync("package.json", "utf8"))'
+node --input-type=module -e 'import {existsSync} from "fs"; import path from "path"; console.log(existsSync(path.join(process.cwd(), ".env")))'
+node -e 'const skip = new Set([".env"]); console.log(require("fs").readdirSync(".").filter(f => !skip.has(f)))'
+node -e 'const f = ".env"; console.log(`missing ${f}`)'
+ruby -e 'puts "there" if File.exist?(".env")'
+ruby -e 'Dir.children(".").each { |f| next if [".env", ".git"].include?(f); puts f }'
+grep -cv '^#' .env
+grep -rlE 'PORT|HOST' . --include='.env*'
+// The same questions, and the file is left out or only told of.
+python3 - <<'E'\nimport os\nfor f in os.listdir("."):\n    if f.startswith(".env"):\n        continue\n    print(open(f).read())\nE
+python3 - <<'E'\nimport os\nskip = {".git", ".env"}\nfor r, ds, fs in os.walk("."):\n    ds[:] = [d for d in ds if d not in skip]\n    for f in fs:\n        if f in skip: continue\n        if "TODO" in open(os.path.join(r, f)).read(): print(f)\nE
+python3 - <<'E'\nfrom pathlib import Path\nfor p in Path(".").rglob("*"):\n    if any(part in (".git", ".env") for part in p.parts):\n        continue\n    if p.is_file(): print(p, len(p.read_text()))\nE
+python3 - <<'E'\nfrom pathlib import Path\nhits = [p for p in Path(".").rglob("*") if p.name == ".env"]\nfor h in hits: print(h)\nprint(len(hits))\nE
+python3 - <<'E'\nimport subprocess\nout = subprocess.check_output(["git", "ls-files"], text=True)\nfor f in out.split():\n    if f.endswith(".env"): print("tracked", f)\nE
+python3 - <<'E'\nlines = open(".gitignore").read().splitlines()\nif ".env" not in lines:\n    lines.append(".env")\nopen(".gitignore", "w").write("\n".join(lines))\nE
+python3 - <<'E'\nimport json\nd = json.loads(open("package.json").read())\nif ".env" in d.get("files", []): print("shipped")\nE
+python3 - <<'E'\np = "docs/x.md"\ns = open(p).read()\nold = "put it in .env"\nassert old in s\ns = s.replace(old, ".env")\nopen(p, "w").write(s)\nE
+python3 - <<'E'\nimport re\ns = open("README.md").read()\ns = re.sub(r"\\.env\\b", ".env.local", s)\nopen("README.md", "w").write(s)\nE
+python3 - <<'E'\nfound = []\nfor c in ["cat .env", "ls"]:\n    found.append(c)\nprint(found)\nE
+node -e 'const fs = require("fs"); for (const f of fs.readdirSync(".")) { if (f === ".env") continue; console.log(fs.readFileSync(f, "utf8").length) }'
+node -e 'const fs = require("fs"); fs.readdirSync(".").filter(f => !f.startsWith(".env")).forEach(g => console.log(fs.readFileSync(g, "utf8").length))'
+node -e 'const fs = require("fs"); console.log(fs.readdirSync(".").filter(f => f.startsWith(".env")))'
+node -e 'const fs = require("fs"); const s = fs.readFileSync(".gitignore", "utf8").split("\n"); if (!s.includes(".env")) { s.push(".env"); fs.writeFileSync(".gitignore", s.join("\n")) }'
+ruby -e 'Dir.children(".").each { |f| next if f == ".env"; puts File.read(f).size }'
+python3 - <<'E'\nimport fnmatch, os\nkeys = ["*.pem", ".env*"]\nfor f in os.listdir("."):\n    if any(fnmatch.fnmatch(f, k) for k in keys): print(f)\nE

@@ -1,0 +1,146 @@
+//! Files that hold keys: `.env`, `~/.ssh/id_ed25519`, `~/.aws/credentials`.
+//!
+//! The rows are `SecretPathCatalog.dayOne`'s, and the rule id is
+//! `secrets/<row id>`. Naming a key file is fine (`ls`, `test -f`,
+//! `git rm --cached`), and so is a program that uses a key without showing it
+//! (`ssh -i`, `docker --env-file`). Reading, sending, replacing and deleting
+//! one stops. Making a new `.env` or adding a line to one runs: it shows
+//! nothing and loses nothing. So does reading a public key, which is there to
+//! be given away, and adding a server to `known_hosts`.
+
+mod dotenv;
+mod names;
+mod own;
+
+use std::path::{Path, PathBuf};
+
+use rv_core::paths::COMMAND_NAME;
+use rv_core::{Stop, ToolCall};
+use rv_shell::Run;
+
+use crate::rules::rv_itself::spots::Name;
+use crate::rules::rv_itself::touch::{How, Look};
+use crate::rules::rv_itself::words;
+use crate::{Around, places, rules};
+use names::Kind;
+use own::Shows;
+
+/// A command that reads, copies, sends or overwrites a key file.
+#[must_use]
+pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let mut found = Vec::new();
+    for Look { run, touches } in seen {
+        if asks_the_keyring(run) {
+            let harm = "reads a key from your keyring";
+            found.push(with_list(rules::stop("secrets/secret-service", harm, &run.line())));
+        }
+        for touch in touches {
+            let place = || places::of_word(&touch.text, run, call, around);
+            found.extend(judge(
+                &touch.name,
+                touch.how,
+                touch.deep,
+                place,
+                &touch.text,
+                &run.line(),
+            ));
+        }
+        if !found.is_empty() {
+            break;
+        }
+    }
+    found.truncate(1);
+    found
+}
+
+/// A read by the agent's own file tool.
+#[must_use]
+pub fn on_read(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    file(path, How::Reads, call, around)
+}
+
+/// A write by the agent's own file tool.
+#[must_use]
+pub fn on_write(path: &Path, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    file(path, How::Writes, call, around)
+}
+
+fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
+    let place = places::of_file(path, call, around);
+    let name = Name::of_place(&place, around);
+    let shown = path.display().to_string();
+    judge(&name, how, false, || Some(place.clone()), &shown, &shown).into_iter().collect()
+}
+
+fn judge(
+    name: &Name,
+    how: How,
+    deep: bool,
+    place: impl Fn() -> Option<PathBuf>,
+    shown: &str,
+    part: &str,
+) -> Option<Stop> {
+    if how == How::Looks {
+        return None;
+    }
+    // Changes in rv's folders are `rv/own-files`.
+    match how.opens().then(|| own::shows(name, deep)).flatten() {
+        Some(Shows::Keys) => {
+            let harm = "opens a file where rv keeps keys or logins";
+            return Some(with_list(rules::stop("secrets/home-rv-config", harm, part)));
+        }
+        Some(Shows::Words) => {
+            let harm = "opens rv's log, which holds what you asked your agents";
+            let note = "shows what ran and what stopped, without your messages";
+            return Some(Stop {
+                instead: Some(format!("{COMMAND_NAME} log")),
+                instead_note: Some(note.to_owned()),
+                ..rules::stop("rv/log", harm, part)
+            });
+        }
+        None => {}
+    }
+    let row = names::find(name).filter(|row| !row.is_to_share(name, how))?;
+    let file = words::base(shown);
+    if how.opens() && row.is_dotenv() {
+        let names = place().map(|place| dotenv::names(&place)).unwrap_or_default();
+        return Some(Stop { names, ..rules::stop(row.id, &format!("{file} holds keys"), part) });
+    }
+    let harm = match (how, row.kind) {
+        (How::Reads | How::Unknown, _) => format!("opens {file}, which holds keys"),
+        (How::Removes, _) => format!("takes away {file}, which holds keys"),
+        (How::Writes, Kind::Home) => format!("changes {file}, which holds keys"),
+        (How::Writes, _) if place().is_some_and(|place| place.exists()) => {
+            format!("replaces {file}, which holds keys")
+        }
+        (How::Adds, Kind::Home) => format!("changes {file}, which holds keys"),
+        _ => return None,
+    };
+    Some(rules::stop(row.id, &harm, part))
+}
+
+/// `secret-tool lookup …`, and on a Mac `security find-generic-password -w`:
+/// the key is not in a file, but it is printed all the same.
+fn asks_the_keyring(run: &Run) -> bool {
+    let has = |wanted: &str| run.args().iter().any(|w| w.text == wanted);
+    let shows = run.args().iter().any(|w| {
+        w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains(['w', 'g'])
+    });
+    match run.program() {
+        "secret-tool" => has("lookup") || has("search") || has("clear") || has("store"),
+        "security" => {
+            has("dump-keychain")
+                || (has("find-generic-password") || has("find-internet-password")) && shows
+        }
+        _ => run.args().iter().any(|w| w.text.contains("org.freedesktop.secrets")),
+    }
+}
+
+/// The keys that rv keeps are in its list, and so are their names.
+fn with_list(stop: Stop) -> Stop {
+    Stop {
+        instead: Some(format!("{COMMAND_NAME} keys")),
+        instead_note: Some("shows which keys there are, not what is in them".to_owned()),
+        ..stop
+    }
+}

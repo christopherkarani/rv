@@ -44,6 +44,12 @@ body:
         - Codex
         - Cursor
         - OpenCode
+        - Pi
+        - Antigravity
+        - Grok
+        - Hermes
+        - OpenClaw
+        - Muse
         - Other / none
   - type: textarea
     id: doctor
