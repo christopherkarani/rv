@@ -177,6 +177,9 @@ impl Here<'_> {
                     return None;
                 }
                 let kept = kept_place(landing, touch.act, self.call, self.around);
+                // It takes no folder that has something in it.
+                let is_empty = self.run.program() == "rmdir";
+                let kept = kept.filter(|why| !is_empty || !matches!(why, Why::Project(..)));
                 kept.or_else(|| self.taken(landing, touch.act))
             });
         }

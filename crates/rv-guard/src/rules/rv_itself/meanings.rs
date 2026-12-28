@@ -78,7 +78,7 @@ impl Meanings {
             if by_text && !is_part || word == "import" && code.mark(1) == Some('*') {
                 return None;
             }
-            let counts = matches!(word, "re" | "subprocess")
+            let counts = matches!(word, "re" | "subprocess" | "json" | "JSON")
                 || [&SHOWS[..], &MAKES, &RUNS].iter().any(|names| names.contains(&word));
             if !counts {
                 continue;

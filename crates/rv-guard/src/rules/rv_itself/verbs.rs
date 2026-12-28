@@ -88,7 +88,7 @@ const ALWAYS: &[&[&str]] = &[
 /// nothing after them they only show something.
 const UNLESS: &[(&[&str], &[&str])] = &[
     (&["audit", "forward"], &["status"]),
-    (&["auto"], &["on"]),
+    (&["auto"], &["on", "status"]),
     (&["box", "default"], &[]),
     (&["host", "mode", "*"], &["block"]),
     (&["observe"], &["off", "status"]),

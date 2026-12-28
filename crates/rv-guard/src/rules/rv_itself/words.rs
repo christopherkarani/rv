@@ -129,13 +129,13 @@ fn class(rest: &[char], letter: char) -> Option<(usize, bool)> {
 }
 
 /// Programs that use their words as text or file names and start nothing.
-const STARTS_NOTHING: [&str; 62] = [
+const STARTS_NOTHING: [&str; 65] = [
     ":", "[", "ag", "alias", "apropos", "awk", "base64", "basename", "bat", "cat", "cd", "chmod",
     "chown", "code", "comm", "cp", "curl", "cut", "diff", "dirname", "du", "echo", "egrep",
     "export", "false", "fgrep", "file", "gawk", "gh", "git", "grep", "gzip", "head", "hexdump",
     "hg", "jq", "less", "ln", "ls", "man", "mkdir", "more", "mv", "od", "open", "printf",
-    "readlink", "realpath", "rg", "rm", "rmdir", "sed", "sort", "stat", "tail", "tar", "tee",
-    "test", "touch", "tr", "type", "which",
+    "readlink", "realpath", "rg", "rm", "rmdir", "sed", "sort", "stat", "strings", "tail", "tar",
+    "tee", "test", "touch", "tr", "type", "which", "xxd", "nm",
 ];
 
 /// Whether a program may start another one that its words name.

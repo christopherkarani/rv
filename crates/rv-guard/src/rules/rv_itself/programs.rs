@@ -680,8 +680,10 @@ fn language(run: &Run, found: &mut Touches) {
     let text = text.or(if from_input { run.fed.as_deref() } else { None });
     if let Some(text) = text {
         tools::code(run.program(), text, found);
-        let in_place = words.iter().any(|w| {
+        let own = crate::touches::own_options(run);
+        let in_place = words.iter().enumerate().any(|(at, w)| {
             matches!(run.program(), "perl" | "ruby")
+                && at < own
                 && w.text.starts_with('-')
                 && !w.text.starts_with("--")
                 && w.text.contains('i')

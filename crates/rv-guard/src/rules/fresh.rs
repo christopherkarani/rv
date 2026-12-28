@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rv_core::ToolCall;
+use rv_core::{CallKind, ToolCall};
 use rv_shell::{Joint, Run};
 
 use crate::{Around, args, places};
@@ -72,22 +72,68 @@ impl Place<'_> {
     }
 
     /// `cd /tmp/x; git reset --hard` works on the project when there is no
-    /// `/tmp/x`.
+    /// `/tmp/x`, and `ln -s ~/app /tmp/x` puts the project there.
     fn gets_there(&self) -> bool {
-        let Some(moved) = self.before.iter().rposition(|run| run.program() == "cd") else {
-            return true;
-        };
-        let stops_at_errors = self.before.iter().take(moved).any(|run| {
-            let mut args = run.args().iter();
-            run.program() == "set" && args.any(|w| w.text.starts_with('-') && w.text.contains('e'))
-        });
-        self.folder.is_dir() || stops_at_errors || {
-            let after = self.before.get(moved + 1..).unwrap_or(&[]);
-            let gives_up = after.first().is_some_and(|run| {
-                run.joint == Joint::Or && matches!(run.program(), "exit" | "return")
-            });
-            gives_up || after.iter().chain([self.run]).all(|run| run.joint == Joint::And)
+        const LINKS: [&str; 6] = ["ln", "gln", "link", "mv", "gmv", "mount"];
+        const MOVES: [&str; 3] = ["cd", "pushd", "popd"];
+        if self.before.iter().any(|run| LINKS.contains(&run.program())) {
+            return false;
         }
+        for (at, run) in self.before.iter().enumerate().rev() {
+            if !MOVES.contains(&run.program()) {
+                continue;
+            }
+            if !self.surely_moves(at, run) {
+                return false;
+            }
+            let to = run.args().iter().find(|word| !word.text.starts_with('-'));
+            if to.is_some_and(|to| to.text.starts_with(['/', '~'])) {
+                // Where it was before makes no difference.
+                break;
+            }
+        }
+        true
+    }
+
+    /// Whether Git does not get its turn when the `cd` at `at` fails.
+    fn surely_moves(&self, at: usize, run: &Run) -> bool {
+        let after = self.before.get(at + 1..).unwrap_or(&[]);
+        let next = after.first().unwrap_or(self.run).joint;
+        // `cd /tmp/x & git …`: only the one in the background moves.
+        if matches!(next, Joint::Background | Joint::Pipe) {
+            return false;
+        }
+        let to = run.args().iter().find(|word| !word.text.starts_with('-'));
+        let to = to.filter(|to| to.exact);
+        let folder = to.and_then(|to| places::of_word(&to.text, run, self.call, self.around));
+        let is_there = folder.is_some_and(|folder| folder.is_dir());
+        let earlier = self.before.get(..at).unwrap_or(&[]);
+        let takes = |run: &Run| matches!(run.program(), "rm" | "rmdir" | "git" | "trash");
+        // `cd /tmp/x || { echo gone; exit 1; }`
+        let gives_up = next == Joint::Or
+            && after.iter().find(|run| !matches!(run.program(), "echo" | "printf")).is_some_and(
+                |run| run.program() == "exit" && matches!(run.joint, Joint::Or | Joint::Then),
+            );
+        is_there && !earlier.iter().any(takes)
+            || gives_up
+            || after.iter().chain([self.run]).all(|run| run.joint == Joint::And)
+            || matches!(run.joint, Joint::First | Joint::Then)
+                && next == Joint::Then
+                && self.stops_at_errors(earlier)
+    }
+
+    /// `set -e` ends the text at a `cd` that fails, unless the `cd` is a
+    /// question: `if cd /tmp/x; then …`.
+    fn stops_at_errors(&self, earlier: &[Run]) -> bool {
+        const ASKS: [&str; 6] = ["if", "elif", "while", "until", "!", "eval"];
+        let CallKind::Shell(text) = &self.call.kind else { return false };
+        let asks = text.split(|c: char| c.is_whitespace() || matches!(c, ';' | '(' | '{'));
+        let sets = |sign: char| {
+            earlier.iter().filter(|run| run.program() == "set").any(|run| {
+                run.args().iter().any(|w| w.text.starts_with(sign) && w.text.contains('e'))
+            })
+        };
+        sets('-') && !sets('+') && !asks.clone().any(|word| ASKS.contains(&word))
     }
 
     /// `git worktree add ../w && cd ../w && git reset --hard`: Git makes a copy

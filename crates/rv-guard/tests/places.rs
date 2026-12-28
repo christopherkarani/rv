@@ -486,6 +486,7 @@ fn a_reset_in_a_temporary_folder_runs() {
     symlink(&place.project, &link).unwrap();
     place.run(&[
         &format!("cd {there}; git reset --hard"),
+        &format!("pushd {there}; git reset --hard"),
         &format!("cd {there} && git clean -fdx"),
         &format!("git -C {there} reset --hard"),
         "cd /tmp/rv-none && git reset --hard",
@@ -494,6 +495,10 @@ fn a_reset_in_a_temporary_folder_runs() {
     ]);
     place.stop(&[
         &format!("cd {there}; cd -; git reset --hard"),
+        &format!("cd {there} & git reset --hard"),
+        &format!("rm -rf {there}; cd {there}; git reset --hard"),
+        "pushd /tmp/rv-none; git reset --hard",
+        "ln -s ~/app /tmp/rv-none && cd /tmp/rv-none && git reset --hard",
         &format!("cd {there}/link && git reset --hard"),
         &format!("git -C {there}/link reset --hard"),
         "cd /tmp/rv-none; git reset --hard",

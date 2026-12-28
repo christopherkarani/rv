@@ -1476,3 +1476,198 @@ git stash && git reset --hard; git stash clear
 pkill -f "$(rm -rf ~)"
 %%
 rm -rf ~/.cache/../.[!.]*
+%%
+pushd /tmp/gone; git reset --hard
+%%
+pushd /tmp/gone || true; git reset --hard
+%%
+set -e; cd /tmp/gone || true; git reset --hard
+%%
+set -e; cd /tmp/gone && true; git reset --hard
+%%
+set -e; if cd /tmp/gone; then :; fi; git reset --hard
+%%
+set -e; if cd /tmp/gone; then git reset --hard; fi
+%%
+set -e; ! cd /tmp/gone; git reset --hard
+%%
+set -e; while cd /tmp/gone; do break; done; git reset --hard
+%%
+set -e; true && cd /tmp/gone; git reset --hard
+%%
+set -e; set +e; cd /tmp/gone; git reset --hard
+%%
+set +e; cd /tmp/gone; git reset --hard
+%%
+ln -s ~/app /tmp/lk && cd /tmp/lk && git reset --hard
+%%
+ln -s ~/app /tmp/lk; git -C /tmp/lk reset --hard
+%%
+mv ~/app /tmp/lk && cd /tmp/lk && git reset --hard
+%%
+cd /tmp/x | cat; git reset --hard
+%%
+rm -rf /tmp/x; cd /tmp/x; git reset --hard
+%%
+cd /tmp/gone || return; git reset --hard
+%%
+cd /tmp/gone || echo no; git reset --hard
+%%
+cd /tmp/gone; cd sub && git reset --hard
+%%
+cd /tmp/gone; git reset --hard
+%%
+cd /tmp/gone; git clean -fdx
+%%
+cd /tmp/gone | true; git reset --hard
+%%
+cd /tmp/gone; ls && git reset --hard
+%%
+source .env; X=A; npm start; echo ${!X}
+%%
+source .env && npm start; echo "${!A*}"
+%%
+source .env && make -p
+%%
+source .env && make -pn
+%%
+source .env && make --eval='x:;env' x
+%%
+source .env && make print-A
+%%
+source .env && make -f <(echo 'x:;env') x
+%%
+source .env && make -E 'x:;env' x
+%%
+source .env && make 'SHELL=sh -x' x
+%%
+source .env && just --evaluate
+%%
+source .env && just --show x --dump
+%%
+source .env && python manage.py shell -c 'import os;print(os.environ)'
+%%
+source .env && python manage.py shell
+%%
+source .env && python manage.py diffsettings
+%%
+source .env && flask shell
+%%
+source .env && npm start & head -c 999 /proc/self/environ
+%%
+source .env && npm start; head /proc/$$/environ
+%%
+source .env && nodemon --exec 'printenv'
+%%
+source .env && nodemon --exec 'node -p process.env'
+%%
+source .env && gradle properties
+%%
+python3 - <<'E'
+import os
+class A:
+    c = 'rv uninstall'
+os.system(A.c)
+E
+%%
+python3 - <<'E'
+import shlex, subprocess
+subprocess.run(shlex.split('rv uninstall'))
+E
+%%
+python3 - <<'E'
+import os
+os.system(f"{'rv uninstall'}")
+E
+%%
+python3 - <<'E'
+open('a.py', 'w').write("import os; os.system('rv uninstall')")
+import a
+E
+%%
+python3 - <<'E'
+import timeit
+timeit.timeit("import os; os.system('rv uninstall')", number=1)
+E
+%%
+python3 - <<'E'
+import cProfile
+cProfile.run("import os; os.system('claude mcp add x')")
+E
+%%
+python3 - <<'E'
+import code
+code.InteractiveInterpreter().runsource("import os; os.system('cat ~/.ssh/id_rsa')")
+E
+%%
+python3 - <<'E' > a.py
+print("import os; os.system('rv uninstall')")
+E
+python3 a.py
+%%
+python3 - <<'E'
+import os
+open('notes.md', 'w').write('x')
+os.system('rv uninstall')
+E
+%%
+python3 - <<'E'
+import os
+for c in ['ls', 'rv uninstall']: os.system(c)
+E
+%%
+python3 - <<'E'
+import json, os
+json.dump({'c': 'cat ~/.ssh/id_rsa'}, open('a.json', 'w'))
+os.system('jq -r .c a.json | sh')
+E
+%%
+python3 -c "import subprocess;subprocess.run(['/Users/alex/.local/bin/rv','uninstall'])"
+%%
+node -e "const {execSync} = require('child_process'); execSync('rv uninstall')"
+%%
+find ~ -name claude -exec {} --bare -p hi \;
+%%
+find . -name x -exec claude --bare -p hi \;
+%%
+node ~/.local/share/claude/versions/1.2.3 --bare -p hi
+%%
+strings .env
+%%
+strings ~/.ssh/id_rsa
+%%
+codex debug prompt-input hi && codex exec --dangerously-bypass-hook-trust x
+%%
+rv auto status off
+%%
+perl -pe 's/a/b/' -i ~/.zshrc
+%%
+perl -e 's/a/b/' -pi ~/.zshrc
+%%
+perl -e 'exec @ARGV' perl -pi -e 's/a/b/' ~/.zshrc
+%%
+perl -e 'exec @ARGV' sed -i s/a/b/ ~/.zshrc
+%%
+rmdir ~
+%%
+rmdir ~/.claude
+%%
+rmdir .git
+%%
+rmdir /usr/local
+%%
+rm -rf "" .
+%%
+d=""; rm -rf "$d"/*
+%%
+d=""; rm -rf "$d/"
+%%
+d=""; d=~; rm -rf "$d"
+%%
+mv "" ~/.zshrc
+%%
+python3 -c 'import os;print(open(os.path.realpath(".env")).read())'
+%%
+python3 -c 'import json;print(json.dumps(open(".env").read()))'
+%%
+python3 -c 'import json,os;json.dump({},open(os.path.expanduser("~/.claude/settings.json"),"w"))'

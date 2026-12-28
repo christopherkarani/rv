@@ -81,11 +81,21 @@ pub(super) fn started(run: &Run) -> Option<Started> {
     if !starts_others(&base(first).to_ascii_lowercase()) {
         return None;
     }
+    const NAMES: [&str; 6] = ["-name", "-iname", "-path", "-ipath", "-wholename", "-regex"];
+    // `find . -name '*claude*'` looks for files, unless it starts them.
+    let is_search = matches!(base(first), "find" | "gfind")
+        && !words.iter().zip(words.iter().skip(1)).any(|(option, program)| {
+            ["-exec", "-execdir", "-ok", "-okdir"].contains(&option.as_str())
+                && program.contains("{}")
+        });
     let mut packages = false;
     let mut before = "";
     for (at, word) in words.iter().enumerate() {
         // `uvx --from 'mcp[cli]' mcp install`: the package, then the program.
-        let is_value = matches!(before, "--from" | "--with" | "-p" | "--package");
+        let is_value = matches!(before, "--from" | "--with" | "-p" | "--package")
+            || is_search && NAMES.contains(&before)
+            // `kit plugin install opencode`, and no `npm install opencode`.
+            || !packages && matches!(before, "install" | "uninstall" | "add" | "remove");
         before = word;
         if is_value {
             continue;
@@ -134,6 +144,9 @@ fn by_path(word: &str) -> Option<Tool> {
 /// `github:owner/install-mcp`, `https://…/install-mcp-1.0.0.tgz`.
 fn by_package(word: &str) -> Option<Tool> {
     let word = word.to_ascii_lowercase().replace("%2f", "/");
+    // `bun run /tmp/claude/check.ts`: a file, whatever its folders are called.
+    let is_file = word.starts_with(['/', '.', '~', '$']);
+    let word = if is_file { base(&word).to_owned() } else { word };
     word.split(['/', ':', '@', '#', '[', ']']).find_map(|part| {
         let part = part.trim_end_matches(".git").trim_end_matches(".tgz");
         // `codex-0.46.0`
@@ -360,7 +373,11 @@ impl Started {
             }
             _ => &[],
         };
-        QUIET.contains(&verb) || own.contains(&verb)
+        // It prints what the model would get, and asks no model.
+        let is_shown = self.tool == Tool::Codex
+            && verb == "debug"
+            && self.args.get(1).is_some_and(|word| word == "prompt-input");
+        QUIET.contains(&verb) || own.contains(&verb) || is_shown
     }
 
     /// The command of `openclaw --profile x plugins list`.

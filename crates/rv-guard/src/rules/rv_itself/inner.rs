@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use rv_shell::{Limits, Run, Word};
+use rv_shell::{Limits, Redirect, RedirectKind, Run, Word};
 
 use super::{tools, touch::RUNS_A_PROGRAM, words};
 
@@ -149,7 +149,7 @@ fn texts(run: &Run) -> Vec<String> {
         found.push(tail);
     }
     if let Some(fed) = &run.fed {
-        found.extend(fed_text(program, unknown_shell, args, fed));
+        found.extend(fed_text(run, unknown_shell, fed));
     }
     found
 }
@@ -188,7 +188,8 @@ fn tail(program: &str, args: &[Word]) -> Option<String> {
 }
 
 /// Text on standard input that the program runs.
-fn fed_text(program: &str, unknown_shell: bool, args: &[Word], fed: &str) -> Vec<String> {
+fn fed_text(run: &Run, unknown_shell: bool, fed: &str) -> Vec<String> {
+    let (program, args) = (run.program(), run.args());
     if matches!(program, "sh" | "bash" | "zsh" | "dash" | "ksh") {
         // `printf 'rv\\x20uninstall' | sh`: what printf and `echo -e` make
         // of it. The reader has read it as it stands.
@@ -209,7 +210,13 @@ fn fed_text(program: &str, unknown_shell: bool, args: &[Word], fed: &str) -> Vec
         };
     }
     if tools::is_language(program) {
-        return tools::called(program, fed);
+        let into_file =
+            |to: &Redirect| to.kind != RedirectKind::Read && to.target.text != "/dev/null";
+        return if run.redirects.iter().any(into_file) {
+            tools::called_or_printed(program, fed)
+        } else {
+            tools::called(program, fed)
+        };
     }
     if words::starts_others(program) {
         // `system …` in mysql, `\! …` in psql, `.shell …` in sqlite.
