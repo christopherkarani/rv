@@ -65,7 +65,8 @@ for name in "${names[@]}"; do
   else
     cp "$(binary_of "$guard")" "$folder/lib/rv-linux"
   fi
-  # The licences of what rv took over from others travel with it.
-  cat NOTICE crates/rv-known/NOTICE third-party/Apache-2.0.txt > "$folder/NOTICE"
+  # The licence, and the notices of what rv took over from others, travel with it.
+  cat NOTICE crates/rv-known/NOTICE > "$folder/NOTICE"
+  cp LICENSE "$folder/LICENSE"
   echo "built $folder"
 done

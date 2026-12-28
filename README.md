@@ -54,4 +54,5 @@ What must stop and what must run is written in `crates/rv-guard/tests` and
 `crates/rv-testkit/fixtures`. How to add a rule stands at the top of
 `crates/rv-packs/src/lib.rs`.
 
-[NOTICE](NOTICE) names the work of others in this repository.
+rv is under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) names the work of
+others in this repository.
