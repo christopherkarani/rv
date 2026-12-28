@@ -13,6 +13,11 @@ name: release
 # draft. Put it on after changing this file or the scripts. It takes three Macs.
 on:
   workflow_dispatch:
+    inputs:
+      mac_tested:
+        description: "When GitHub has no Mac free for ci: the full commit whose tests passed on a Mac of ours"
+        type: string
+        default: ""
   pull_request:
     types: [labeled]
 
@@ -35,10 +40,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: version
         run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
       - name: On main, tested, described, and new
@@ -46,10 +54,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          MAC_TESTED: ${{ inputs.mac_tested }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [ "$GITHUB_REF" = refs/heads/main ] || fail "A release is made from main."
           tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          if [ "$tested" = 0 ] && [ -n "$MAC_TESTED" ]; then
+            # Linux passed here, and on that Mac the same program did.
+            [[ $MAC_TESTED =~ ^[0-9a-f]{40}$ ]] || fail "mac_tested is not the full name of a commit."
+            git merge-base --is-ancestor "$MAC_TESTED" "$GITHUB_SHA" || fail "mac_tested is not on main."
+            git diff --quiet "$MAC_TESTED" "$GITHUB_SHA" -- . ':!.github' ':!*.md' ||
+              fail "The program changed after $MAC_TESTED."
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=linux" \
+              --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')
+          fi
           [ "$tested" -gt 0 ] || fail "The tests of $GITHUB_SHA have not passed (yet)."
           release/notes.sh "$VERSION" > /dev/null || fail "CHANGELOG.md does not say what is new in $VERSION."
           ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1 || fail "$VERSION is out already."
