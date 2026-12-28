@@ -130,16 +130,20 @@ fn is_workplace(folder: &Path, home: &Path) -> bool {
 /// Whether a Git project lies anywhere in what `rm` would take away here:
 /// `clients` with `clients/shop/.git`, a worktree, whose `.git` is a file, or
 /// what `shop*` matches. Also when there is too much in it to look at all.
+/// Packages that were downloaded are not looked at.
 pub(crate) fn holds_a_repository(place: &Path) -> bool {
-    const MOST: usize = 4_000;
+    // A folder that a build fills can hold tens of thousands of files.
+    const MOST: usize = 60_000;
+    const DOWNLOADED: [&str; 3] = ["node_modules", ".venv", "bower_components"];
     let mut left = MOST;
-    let is_folder = |place: &Path| place.symlink_metadata().is_ok_and(|it| it.is_dir());
-    let mut inside = |folder: &Path| -> Option<Vec<String>> {
+    // The names in a folder, and whether each is a folder too.
+    let mut inside = |folder: &Path| -> Option<Vec<(String, bool)>> {
         let Ok(entries) = std::fs::read_dir(folder) else { return Some(Vec::new()) };
         let mut names = Vec::new();
         for entry in entries.flatten() {
             left = left.checked_sub(1)?;
-            names.push(entry.file_name().to_string_lossy().into_owned());
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            names.push((entry.file_name().to_string_lossy().into_owned(), is_folder));
         }
         Some(names)
     };
@@ -160,21 +164,23 @@ pub(crate) fn holds_a_repository(place: &Path) -> bool {
         let mut matched = Vec::new();
         for folder in &folders {
             let Some(names) = inside(folder) else { return true };
-            let names = names.iter().filter(|n| glob_matches(pattern, n));
-            matched.extend(names.map(|name| folder.join(name)));
+            let names = names.iter().filter(|(name, _)| glob_matches(pattern, name));
+            matched.extend(names.map(|(name, _)| folder.join(name)));
         }
         folders = matched;
     }
+    // A link goes by itself, without what it leads to.
+    folders.retain(|folder| folder.symlink_metadata().is_ok_and(|it| it.is_dir()));
     while let Some(folder) = folders.pop() {
-        if !is_folder(&folder) {
+        if folder.file_name().is_some_and(|name| DOWNLOADED.iter().any(|it| name == *it)) {
             continue;
         }
         let Some(names) = inside(&folder) else { return true };
-        if names.iter().any(|name| name == ".git") {
+        if names.iter().any(|(name, _)| name == ".git") {
             return true;
         }
-        let names = names.iter().filter(|name| !matches!(&***name, "node_modules" | ".venv"));
-        folders.extend(names.map(|name| folder.join(name)));
+        let names = names.iter().filter(|(_, is_folder)| *is_folder);
+        folders.extend(names.map(|(name, _)| folder.join(name)));
     }
     false
 }

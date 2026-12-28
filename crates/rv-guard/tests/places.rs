@@ -747,6 +747,14 @@ fn a_repository_in_a_folder_without_git_stays() {
     }
     fs::write(work.join("fix/.git"), "gitdir: ../app/.git/worktrees/fix").unwrap();
     fs::create_dir_all(work.join("deep/node_modules/x/.git")).unwrap();
+    // Packages and what a build made, both large.
+    for folder in ["node_modules/x/.git", "target/debug"] {
+        fs::create_dir_all(work.join(folder)).unwrap();
+    }
+    for number in 0..5_000 {
+        fs::write(work.join(format!("target/debug/{number}")), "").unwrap();
+        fs::write(work.join(format!("node_modules/x/{number}")), "").unwrap();
+    }
     let ask = |commands: &[&str], stops: bool| {
         let wrong = place.wrong(commands, &work, stops);
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -761,6 +769,8 @@ fn a_repository_in_a_folder_without_git_stays() {
             "rm -rf gone*",
             "rm -rf deep",
             "rm -rf fix/src",
+            "rm -rf node_modules",
+            "rm -rf node_modules target",
         ],
         false,
     );
