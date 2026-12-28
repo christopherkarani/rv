@@ -229,7 +229,11 @@ fn jobs_to_close(term: &Term, boxes: &[&String], room: usize, w: usize) -> Vec<L
         let rest = usize::from(working < jobs.len());
         usize::from(many) * 2 + working + rest
     };
-    let mut free = room.saturating_sub(all.iter().map(|jobs| least(jobs)).sum());
+    let needs: usize = all.iter().map(|jobs| least(jobs)).sum();
+    if many && needs > room {
+        return one_line_each(&all, room, w);
+    }
+    let mut free = room.saturating_sub(needs);
     let mut body = Vec::new();
     for (number, jobs) in all.iter().enumerate() {
         let Some(newest) = jobs.iter().max_by_key(|job| job.began) else { continue };
@@ -267,6 +271,28 @@ fn jobs_to_close(term: &Term, boxes: &[&String], room: usize, w: usize) -> Vec<L
             };
             body.push(Line::new().grey(&says));
         }
+    }
+    body
+}
+
+/// Too many boxes for the room: one line for each, then how many more.
+fn one_line_each(all: &[Vec<&super::world::Job>], room: usize, w: usize) -> Vec<Line> {
+    let shown = if all.len() <= room { all.len() } else { room.saturating_sub(1) };
+    let mut body = Vec::new();
+    for jobs in all.iter().take(shown) {
+        let Some(newest) = jobs.iter().max_by_key(|job| job.began) else { continue };
+        let state = if jobs.iter().any(|job| job.works()) {
+            Line::new().tone(Tone::Amber, "is cut off")
+        } else {
+            Line::new().grey("done")
+        };
+        let name =
+            cut(&format!("{} {}", newest.who, newest.place), w.saturating_sub(state.width() + 2));
+        body.push(Line::new().plain(&name).beside(state, w));
+    }
+    if shown < all.len() {
+        let more = crate::look::count(all.len() - shown, "more box", "more boxes");
+        body.push(Line::new().grey(&format!("and {more}")));
     }
     body
 }
