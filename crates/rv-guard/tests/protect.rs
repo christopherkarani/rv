@@ -331,7 +331,7 @@ fn an_edit_turns_no_hooks_off() {
 /// about later.
 #[test]
 fn settings_are_judged_with_the_commands_in_them() {
-    let world = World::new("judged-settings");
+    let world = World::new("settings");
     let ask = |text: &str, commands: &[&str]| {
         world.asks(CallKind::Settings {
             path: ".claude/settings.json".into(),
