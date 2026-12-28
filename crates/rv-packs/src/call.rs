@@ -32,6 +32,13 @@ struct Given<'r> {
     off: bool,
 }
 
+/// Programs whose `-h` shows help wherever it stands. To others it is a host,
+/// or it halts the computer.
+const H_IS_HELP: [&str; 13] = [
+    "gh", "az", "git", "kubectl", "helm", "docker", "podman", "gcloud", "supabase", "wrangler",
+    "vercel", "pulumi", "neonctl",
+];
+
 impl<'r> Call<'r> {
     pub(crate) fn read(
         run: &'r Run,
@@ -85,7 +92,8 @@ impl<'r> Call<'r> {
     /// Notes an option down. Says whether the next word is its value.
     fn option(&mut self, text: &'r str, tables: &[&'static str]) -> bool {
         let long = text.starts_with("--");
-        self.help |= text == "--help" || !long && text == "-help";
+        let short_help = text == "-h" && H_IS_HELP.contains(&self.run.program());
+        self.help |= text == "--help" || !long && text == "-help" || short_help;
         if !long && self.grammar.style != Style::OneDash {
             return self.letters(text.get(1..).unwrap_or(""), tables);
         }

@@ -180,7 +180,7 @@ impl Scope {
             "cd" | "pushd" => {
                 let to = run.args().iter().find(|w| w.text == "-" || !w.text.starts_with('-'));
                 let dir = match to {
-                    None => Some(PathBuf::from("~")),
+                    None => Some(PathBuf::from(self.get("HOME").unwrap_or_else(|| "~".to_owned()))),
                     Some(to) if to.text == "-" => self.last_dir.take(),
                     Some(to) if to.exact => self.moved(&to.text),
                     Some(_) => None,

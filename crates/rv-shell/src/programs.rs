@@ -27,7 +27,7 @@ pub(crate) fn lower_case(program: &mut Word) {
 }
 
 /// Programs that never run their arguments, whatever those say.
-const NEVER_RUN: [&str; 61] = [
+const NEVER_RUN: [&str; 66] = [
     "echo",
     "printf",
     "print",
@@ -89,6 +89,12 @@ const NEVER_RUN: [&str; 61] = [
     "gfind",
     "fd",
     "fdfind",
+    "redis-cli",
+    // Lists of work, searches and messages.
+    "bd",
+    "br",
+    "ast-grep",
+    "notify-send",
 ];
 
 /// Whether a program's name means the installed rv, or one that its own
@@ -156,19 +162,29 @@ pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
     ];
     let name = words.first().map_or("", |w| w.text.as_str());
     let program = name.rsplit('/').next().unwrap_or("");
+    // `guard explain 'rm -rf x'` answers a question about the text.
+    let asks = |word: &Word| matches!(&*word.text, "explain" | "test" | "judge" | "classify");
     let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
     words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
         // `tar --to-command='rm x'`
         let is_option = |name: &str| name.starts_with("--") || OPTIONS.contains(&name);
         let set = word.text.split_once('=').filter(|(name, _)| is_option(name));
         let (option, text) = set.unwrap_or((&before.text, &word.text));
-        let asked = OPTIONS.contains(&option);
+        // What a database gets there is SQL: `psql -c 'SELECT a > b'`.
+        let asked = OPTIONS.contains(&option)
+            && !matches!(program, "psql" | "pgcli" | "duckdb" | "sqlite3" | "mycli");
         let several = text.trim().contains('\n') && !asked;
         let prose = PROSE.contains(&option);
         // `vim -c '!rm x'`, `vim '+!rm x'`
         let command = text.trim().trim_start_matches(['+', ':', '!']);
+        // `ssh -o 'ProxyCommand rm x' host`, `snowsql -q '!system rm x'`
+        let command = ["ProxyCommand", "LocalCommand", "system"]
+            .iter()
+            .find_map(|name| command.strip_prefix(name)?.strip_prefix([' ', '=']))
+            .map_or(command, |rest| rest.trim_start_matches([' ', '=']));
         let runs = runs || option.starts_with("core.");
-        (runs && !several && !prose && command.contains(char::is_whitespace))
+        let asked_about = !asked && asks(before);
+        (runs && !several && !prose && !asked_about && command.contains(char::is_whitespace))
             .then_some((command, asked))
     })
 }
@@ -188,6 +204,19 @@ pub(crate) fn may_start(words: &[Word], known: fn(&str) -> bool) -> Option<Vec<W
     let starts = |word: &Word| HARMFUL.contains(&&*word.text) || known(&word.text);
     let at = args.iter().position(starts).filter(|_| !never)?;
     args.get(at..).filter(|command| command.len() > 1).map(<[Word]>::to_vec)
+}
+
+/// Whether a command goes on as a sentence does: `git push --force on main is
+/// off now`, `git reset --hard, then restored`.
+pub(crate) fn is_prose(run: &Run) -> bool {
+    const WORDS: [&str; 34] = [
+        "a", "an", "and", "are", "because", "but", "by", "did", "does", "finished", "for", "from",
+        "in", "into", "is", "it", "lost", "never", "not", "on", "or", "so", "stops", "that", "the",
+        "then", "this", "to", "twice", "was", "were", "when", "which", "with",
+    ];
+    run.args().iter().any(|word| {
+        word.source == word.text && (WORDS.contains(&&*word.text) || word.text.ends_with(','))
+    })
 }
 
 /// Whether this is a command that a rule may be about, and no sentence:

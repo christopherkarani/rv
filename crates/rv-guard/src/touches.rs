@@ -84,14 +84,15 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
     found
 }
 
-/// `git -C app rm -r src`: Git's own delete. With `--cached` it only forgets.
+/// `git -C app rm -r src`: Git's own delete. With `--cached` it only forgets,
+/// and with `-n` it only says what it would do.
 fn git_rm(args: &[Word]) -> Vec<Touch> {
     let git = args::split(args, &["C", "c", "git-dir", "work-tree"]);
     let Some((_, files)) = git.plain.split_first().filter(|(command, _)| command.text == "rm")
     else {
         return Vec::new();
     };
-    if git.has_long("cached", 2) {
+    if git.has_long("cached", 2) || git.has(&["n", "dry-run"]) {
         return Vec::new();
     }
     let place = |word: &Word| match git.value(&["C"]) {

@@ -12,6 +12,8 @@ mod sed;
 mod sql;
 mod tokens;
 
+pub use tokens::{Piece, pieces};
+
 use tokens::Language;
 
 use crate::{Redirect, RedirectKind, Word};
@@ -110,6 +112,12 @@ const INTERPRETERS: [Interpreter; 8] = [
     },
     Interpreter { name: "lua", language: Language::Lua, short: "e", long: &[], valued: "l" },
 ];
+
+/// The language that a program reads, by the program's name.
+fn language(program: &str) -> Option<Language> {
+    let plain = base(program).trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    INTERPRETERS.iter().find(|i| i.name == plain).map(|i| i.language)
+}
 
 pub(crate) fn is_shell(name: &str) -> bool {
     matches!(base(name), "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash")
