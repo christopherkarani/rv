@@ -22,8 +22,8 @@ nothing that runs in the background.
   switches. `rv upgrade --undo` goes back.
 
 Get it with `curl -fsSL https://rykanv.com/install | sh`. If you have 0.3.3 or
-older, take it off with `rv uninstall` first. Your old settings are not carried
-over.
+older, take it off with `rv uninstall` first, and move rv.app from Applications to
+the Trash if you have it. Your old settings are not carried over.
 
 Good to know:
 

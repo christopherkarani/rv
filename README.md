@@ -29,7 +29,7 @@ Linux needs KVM, and we have only tried boxes on Macs so far; everything else wo
 without it. The installer only takes files that rv's release key signed.
 
 Have 0.3.3 or older? That rv was written in Swift. Take it off with `rv uninstall`
-first. Its code is at
+first, and move rv.app from Applications to the Trash if you have it. Its code is at
 [christopherkarani/rykanv](https://github.com/christopherkarani/rykanv).
 
 ## The box
