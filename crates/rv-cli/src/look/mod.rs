@@ -327,7 +327,8 @@ fn wrapped_beside(text: &str, before: usize) -> Vec<String> {
     fold(text, room_beside(before))
 }
 
-fn room_beside(before: usize) -> usize {
+/// How many columns are left behind so many.
+pub(crate) fn room_beside(before: usize) -> usize {
     match surface(&std::io::stderr()) {
         Surface::Pipe => usize::MAX,
         _ => columns(&Term::stderr()).saturating_sub(before).max(16),

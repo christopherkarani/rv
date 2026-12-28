@@ -240,7 +240,6 @@ fn list(looker: &mut Looker, json: bool, paths: &Paths) -> Result<ExitCode> {
 
 fn nothing_open() {
     look::result(Mark::Off, "No box is open", "");
-    look::blank();
     look::next("Start one", "rv claude");
 }
 
@@ -259,7 +258,9 @@ fn open(looker: &mut Looker, all: Vec<Open>, paths: &Paths) -> Result<ExitCode> 
         look::header("box", &format!("{shown} open"));
         let rows = |all: &[Open]| -> Vec<Row> {
             let now = Timestamp::now();
-            all.iter().map(|one| Row::new(row(one, paths, now))).collect()
+            all.iter()
+                .map(|one| Row { id: one.id.clone(), ..Row::new(row(one, paths, now)) })
+                .collect()
         };
         let mut list = List::new(rows(&all.borrow()), FOOT);
         list.pick(at);
@@ -324,7 +325,6 @@ fn close_from_line(
     match in_it.len() {
         0 => {
             look::result(Mark::Off, &format!("No box is open in {place}"), "");
-            look::blank();
             look::next("See them all", COMMAND);
         }
         1 => close_one(&in_it, paths)?,
@@ -338,6 +338,13 @@ fn same(one: &Path, other: &Path) -> bool {
     real(one) == real(other)
 }
 
+/// The folder, in a column that leaves a narrow window room for what the box
+/// does.
+fn place_column(one: &Open, paths: &Paths) -> String {
+    let wide = if look::room_beside(0) < 70 { 10 } else { 20 };
+    pad(&look::cut(&look::place(&one.project, paths.home()), wide), wide + 2)
+}
+
 /// `  ● Claude    ~/shop          running npm test             18 min`
 fn row(one: &Open, paths: &Paths, now: Timestamp) -> String {
     let mark = match one.now {
@@ -345,9 +352,8 @@ fn row(one: &Open, paths: &Paths, now: Timestamp) -> String {
         Now::Waits | Now::Left => Mark::Partly.to_string(),
         Now::Quiet(_) => Mark::Off.to_string(),
     };
-    let place = look::cut(&look::place(&one.project, paths.home()), 20);
-    let left =
-        format!("  {mark} {}{}{}", pad(agent(one.host), 10), pad(&place, 22), grey(&doing(one)));
+    let place = place_column(one, paths);
+    let left = format!("  {mark} {}{}{}", pad(agent(one.host), 10), place, grey(&doing(one)));
     beside(&left, &grey(&how_long(one, now)))
 }
 
@@ -467,12 +473,13 @@ fn close_one(chosen: &[Open], paths: &Paths) -> Result<()> {
 
 /// Closes every one of them, after one question.
 fn close_all(chosen: &[Open], paths: &Paths) -> Result<()> {
-    let count = look::count(chosen.len(), "box", "boxes");
-    look::say(&format!("  {}", bold(&format!("{count} close."))));
-    look::detail("What they changed comes home, and rv undo takes it back.");
+    let count = look::count(chosen.len(), "box closes", "boxes close");
+    look::say(&format!("  {}", bold(&format!("{count}."))));
+    let who = if chosen.len() == 1 { "it" } else { "they" };
+    look::detail(&format!("What {who} changed comes home, and rv undo takes it back."));
     look::blank();
     for one in chosen {
-        let place = look::cut(&look::place(&one.project, paths.home()), 20);
+        let place = place_column(one, paths);
         let (mark, what) = match &one.now {
             Now::Working(Some(what)) => (
                 Mark::On,
@@ -486,7 +493,7 @@ fn close_all(chosen: &[Open], paths: &Paths) -> Result<()> {
             }
             _ => (if one.now == Now::Left { Mark::Partly } else { Mark::Off }, grey(&doing(one))),
         };
-        look::say(&format!("  {mark} {}{}{what}", pad(agent(one.host), 10), pad(&place, 22)));
+        look::say(&format!("  {mark} {}{}{what}", pad(agent(one.host), 10), place));
     }
     look::blank();
     let ask = if chosen.len() == 1 {
@@ -600,11 +607,20 @@ fn said(one: &Open, place: &str, closed: Closed, ways: &mut Vec<(String, String)
         let command = if chosen_here(&one.project) {
             "rv undo".to_owned()
         } else {
-            format!("cd {place} && rv undo")
+            format!("cd {} && rv undo", typed_place(place))
         };
         ways.push(("Take it back".to_owned(), command));
     }
     lines
+}
+
+/// A place that can be typed. A shell reads `~` only outside quotes.
+fn typed_place(place: &str) -> String {
+    match place.strip_prefix("~/") {
+        Some(rest) => format!("~/{}", look::quoted(rest)),
+        None if place == "~" => place.to_owned(),
+        None => look::quoted(place),
+    }
 }
 
 fn chosen_here(project: &Path) -> bool {
@@ -775,6 +791,14 @@ mod tests {
             call: None,
             changes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_place_can_be_typed() {
+        assert_eq!(typed_place("~/shop"), "~/shop");
+        assert_eq!(typed_place("~/my shop"), "~/'my shop'");
+        assert_eq!(typed_place("/srv/it's"), r"'/srv/it'\''s'");
+        assert_eq!(typed_place("~"), "~");
     }
 
     #[test]
