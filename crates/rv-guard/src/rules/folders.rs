@@ -3,6 +3,8 @@
 //! - Nothing deletes, moves or changes `/`, the home folder, the project
 //!   itself, its `.git`, a system folder, a disk or the settings in the home
 //!   folder.
+//! - A folder without Git is a project too when an agent runs in it, but not
+//!   the home folder or one like `~/Documents`.
 //! - Outside the project and the folders for temporary files, `rm -rf` and
 //!   `find -delete` stop, and so does moving a folder away.
 //!
@@ -41,12 +43,14 @@ const STARTS_THINGS: [&str; 4] = [
 
 /// Folders with a dot in front where programs, agents too, keep what they can
 /// make again. What is in them is free.
-const FREE: [&str; 6] = [
+const FREE: [&str; 8] = [
+    ".agents/skills",
     ".cache",
     ".Trash",
     ".local/share/Trash",
     ".claude/projects",
     ".claude/plans",
+    ".claude/skills",
     ".claude/todos",
 ];
 
@@ -137,6 +141,9 @@ enum Why {
     Settings(Act, PathBuf),
     /// A Git repository inside the project, with a history of its own.
     Repository(PathBuf),
+    /// A folder with Git projects somewhere in it, or with too much in it to
+    /// be sure that there is none.
+    HoldsRepository(PathBuf),
     /// Outside the project and the temporary folders.
     Outside(Act, PathBuf),
     /// On another computer or in a container.
@@ -173,6 +180,9 @@ impl Here<'_> {
                     return None;
                 }
                 let kept = kept_place(landing, touch.act, self.call, self.around);
+                // It takes no folder that has something in it.
+                let is_empty = self.run.program() == "rmdir";
+                let kept = kept.filter(|why| !is_empty || !matches!(why, Why::Project(..)));
                 kept.or_else(|| self.taken(landing, touch.act))
             });
         }
@@ -214,7 +224,7 @@ impl Here<'_> {
         };
         let all_and = self.before.iter().skip(1).chain([self.run]);
         let made = self.before.iter().any(|run| {
-            let into = cloned_into(run);
+            let into = super::fresh::made_by(run);
             into.and_then(|into| places::of_word(&into, run, self.call, self.around)).as_deref()
                 == Some(folder)
         });
@@ -254,14 +264,19 @@ impl Here<'_> {
         match act {
             Act::Wipe | Act::Delete if act == Act::Wipe || landing.sweeps => {
                 if self.is_ours(landing) {
-                    let holds_one = self.is_in_project(place) && landing.real.join(".git").is_dir();
-                    return holds_one.then(|| Why::Repository(place.clone()));
+                    if !self.is_in_project(place) {
+                        return None;
+                    }
+                    if landing.real.join(".git").is_dir() {
+                        return Some(Why::Repository(place.clone()));
+                    }
+                    // In a folder without Git nothing else keeps what is in it.
+                    let holds_one =
+                        self.around.project.is_none() && places::holds_a_repository(&landing.real);
+                    return holds_one.then(|| Why::HoldsRepository(place.clone()));
                 }
-                let in_caches = CACHES
-                    .iter()
-                    .map(|folder| home.join(folder))
-                    .any(|folder| *place != folder && places::is_in(place, &folder));
-                let runs = in_caches && landing.real == *place;
+                let in_caches = is_in_a_cache(place, home) && landing.real == *place;
+                let runs = in_caches || self.is_downloaded(landing);
                 (!runs).then(|| Why::Outside(act, place.clone()))
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
@@ -271,6 +286,22 @@ impl Here<'_> {
             }
             _ => None,
         }
+    }
+
+    /// `rm -rf ~/work/shop/node_modules`: `npm install` brings it back. Not
+    /// where a program was installed for all projects.
+    fn is_downloaded(&self, landing: &Landing) -> bool {
+        let is_one = |place: &Path, home: &Path| {
+            let Ok(rest) = place.strip_prefix(home) else { return false };
+            let mut folders = rest.components().filter_map(|part| part.as_os_str().to_str());
+            let last = folders.next_back();
+            last.is_some_and(|name| matches!(name, "node_modules" | ".venv" | "bower_components"))
+                && folders.clone().next().is_some()
+                && folders.next_back() != Some("lib")
+                && !folders.any(|name| name.starts_with('.') || name == "Library")
+        };
+        let home = &self.around.home;
+        is_one(&landing.named, home) && is_one(&landing.real, &places::real(home))
     }
 
     /// Whether a place is in the project or a temporary folder, by its name
@@ -290,7 +321,7 @@ impl Here<'_> {
     }
 
     fn is_in_project(&self, place: &Path) -> bool {
-        self.around.project.as_deref().is_some_and(|project| {
+        places::workplace(self.call, self.around).is_some_and(|project| {
             places::is_in(place, project) || places::is_in(place, &places::real(project))
         })
     }
@@ -379,24 +410,6 @@ fn does_as_told(run: &Run) -> bool {
         || run.words.first().is_some_and(Word::is_unknown)
 }
 
-/// The folder that `git clone` makes, as it is written.
-fn cloned_into(run: &Run) -> Option<String> {
-    let options = ["b", "branch", "depth", "o", "origin", "c", "config", "filter", "u", "j", "C"];
-    let args = crate::args::split(run.args(), &options);
-    let (command, rest) = args.plain.split_first()?;
-    if run.program() != "git" || command.text != "clone" || args.value(&["C"]).is_some() {
-        return None;
-    }
-    match rest {
-        [_, into] => into.exact.then(|| into.text.clone()),
-        [from] if from.exact => {
-            let name = from.text.trim_end_matches('/').rsplit(['/', ':']).next()?;
-            Some(name.trim_end_matches(".git").to_owned())
-        }
-        _ => None,
-    }
-}
-
 /// `.zshrc.bak`, `.zshrc.backup-20261227`, `.zshrc~`: a settings file under a
 /// name that no program looks for.
 fn is_spare_copy(name: &str) -> bool {
@@ -460,7 +473,7 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
         let named = if own { "your home folder".to_owned() } else { place.display().to_string() };
         return Some(Why::Home(act, named));
     }
-    let project = around.project.as_deref();
+    let project = places::workplace(call, around);
     if takes && project.is_some_and(|project| is_in(project, place)) {
         return Some(Why::Project(act, place.to_owned()));
     }
@@ -497,9 +510,24 @@ fn why(place: &Path, act: Act, sweeps: bool, call: &ToolCall, around: &Around) -
         return (act != Act::Write).then(|| Why::Home(act, place.display().to_string()));
     }
     let hidden = rest.to_str().is_some_and(|rest| rest.starts_with('.'));
-    let free = FREE.iter().any(|free| rest != Path::new(free) && is_in(&rest, Path::new(free)));
+    let free = FREE.iter().any(|free| rest != Path::new(free) && is_in(&rest, Path::new(free)))
+        || is_of_a_job(&rest);
     let starts = STARTS_THINGS.iter().any(|folder| is_in(&rest, Path::new(folder)));
     (act != Act::Own && (hidden && !free || starts)).then(|| Why::Settings(act, place.to_owned()))
+}
+
+/// Whether a place is below a folder that programs fill again by themselves.
+pub(super) fn is_in_a_cache(place: &Path, home: &Path) -> bool {
+    let mut folders = CACHES.iter().map(|folder| home.join(folder));
+    folders.any(|folder| *place != folder && places::is_in(place, &folder))
+}
+
+/// `.claude/jobs/3f2a/tmp/x`: what an agent's job keeps while it runs.
+fn is_of_a_job(rest: &Path) -> bool {
+    rest.strip_prefix(".claude/jobs").is_ok_and(|rest| {
+        let mut parts = rest.components().skip(1);
+        parts.next().is_some_and(|part| part.as_os_str() == "tmp") && parts.next().is_some()
+    })
 }
 
 /// The rest of a path in somebody's home folder, not only this person's.
@@ -584,6 +612,11 @@ impl Why {
                 "places/delete-repository",
                 format!("deletes {}, a Git repository with commits of its own", shown(&place)),
                 "push its branches first, or name the files in it that you mean",
+            ),
+            Self::HoldsRepository(place) => (
+                "places/delete-repository",
+                format!("deletes {}, and a Git project may be in there", shown(&place)),
+                "push its branches first, or name the folders in it that you mean",
             ),
             Self::Temporary(place) => (
                 "places/delete-temporary",

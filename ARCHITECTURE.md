@@ -204,12 +204,16 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Where | Delete or move a folder | Write a file |
 |---|---|---|
 | Inside the project, or below a temporary folder | runs | runs |
+| Inside a folder without Git that the agent runs in, but not the home folder or `~/Documents` | runs | runs |
 | The project itself, its `.git`, `/tmp` itself | stops | `.git` stops |
 | Another Git repository inside the project | a delete stops | runs |
+| A folder with a Git project or worktree in it, inside a folder without Git | a delete stops | runs |
 | `/`, the home folder, system folders, disks | stops | system files and disks stop |
 | Settings in the home folder: `~/.zshrc`, `~/.ssh` | stops | stops |
 | Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |
 | Below `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData` | runs | runs |
+| `node_modules`, `.venv` and `bower_components` of another project | runs | runs |
+| An agent's skills and the temporary files of its jobs | `rm -rf` stops; a move runs | runs |
 | Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
 
@@ -219,6 +223,20 @@ when it is only opened to see whether somebody answers.
 
 One file outside the project may go: rv keeps a copy first. That is also why
 `git checkout -- one-file.txt` runs, and `git checkout -- .` stops.
+
+`git reset --hard` and `git clean -fd` run where nothing can be lost
+(`rules/fresh.rs`): right after a `git stash` that took all changes, in a copy
+that the same command made, and in a temporary folder.
+
+### Files of keys
+
+A command that would show a key stops. Three uses of `.env` show none and run:
+
+- `cut -d= -f1 .env` and its like (`rules/key_names.rs`), when every line of the
+  file is a remark or a whole `NAME=value`;
+- `source .env && npm start` (`rules/own_programs.rs`), when the keys go to a
+  program of the project and nothing else in the command can print them;
+- `vercel env pull .env.local`. Undo keeps the file that was there.
 
 ### Packs
 
@@ -445,8 +463,10 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    computer, until the person chooses something else in a box: a short list of
    settings for each agent (`rv-hooks`, `wiring/look.rs`) and the person's own
    themes. Only plain words go in, never a key, a sign-in, a program or an
-   address. A model that a box cannot reach yet is not chosen, and the agent says
-   what it needs.
+   address. Pi's packages are the one list of programs that comes in: by name
+   only, from npm or a git host, and Pi installs them itself inside the box. A
+   package on the person's disk stays out. A model that a box cannot reach yet
+   is not chosen, and the agent says what it needs.
    OpenCode runs Claude's own models through Claude Code. When the person's
    model is one of them, OpenCode's box gets that program too, and the person
    signs in to it once, before OpenCode starts. That sign-in stays in
@@ -970,10 +990,13 @@ box; the channel `chrome` works.
 
 Anonymous counts, to PostHog, unless a person says no. `rv setup` says so once,
 with the command that ends it: `rv analytics off`. `DO_NOT_TRACK=1` and
-`RV_ANALYTICS=0` end it too. All of it is made in `rv-cli/src/analytics.rs`.
+`RV_ANALYTICS=0` end it too. All of it is made in `rv-cli/src/analytics.rs`, and
+the first two events, from before rv is there, in `release/install.sh`.
 
 | Event | When | What is in it |
 |---|---|---|
+| `install_started` | `install.sh` starts, and has said so | nothing more |
+| `install_failed` | it, or the setup it ends with, does not end well | the step, the exit code, and whether a person ended it |
 | `install` | the first `rv setup` that ends well | nothing more |
 | `daily_active` | once a day that rv is used | how many calls ran and were stopped, the packs and agents that are on, how often each of rv's commands was typed |
 | `first_stop` | once | the rule, and how many minutes after the install |
@@ -986,7 +1009,8 @@ Each has a random id, rv's version, the system and its version, and
 - **Never** a command, a path, a name, a key, or a word that a person typed. Every
   text is one of rv's own, and is cut down to letters, digits and `. _ : -`.
 - **Nothing before the person knows.** The id is made when `rv setup` has said its
-  line. Until then nothing is written or sent.
+  line, or `install.sh` its own, which names `DO_NOT_TRACK=1`. Setup goes on with
+  the installer's id. Until then nothing is written or sent.
 - **Nobody waits.** At most once an hour a hook starts a process of its own, which
   counts from rv's log and sends with the system's `curl`. What could not be sent
   waits, and each event has an id, so that it counts once.

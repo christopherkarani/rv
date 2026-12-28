@@ -96,6 +96,10 @@ pub(super) fn touches(run: &Run, call: &ToolCall, around: &Around, found: &mut T
             found.all(args.values(&["-F"]), How::Reads);
         }
         "docker" | "podman" | "docker-compose" | "nerdctl" => container(words, found),
+        "vercel" | "vc" if texts().take(2).eq(["env", "pull"]) => {
+            let args = Args::read(words, &["-t", "--token", "-S", "--scope", "--git-branch"]);
+            found.all(Some(args.plain.get(2).copied().unwrap_or(".env.local")), How::Fetches);
+        }
         "codesign" => {
             let signs = texts().any(|w| matches!(w, "-s" | "--sign" | "--remove-signature"));
             let how = if signs { How::Writes } else { How::Reads };
@@ -390,11 +394,15 @@ fn into_place(
         || matches!(words::base(to), "." | ".." | "~")
     {
         for source in &sources {
-            let lands = Path::new(to).join(words::base(source));
-            found.add(&lands.to_string_lossy(), How::Writes, deep);
-            // `cp -r new/ folder` puts what is in it into the folder.
-            if deep && (source.ends_with('/') || source.ends_with("/.") || *source == ".") {
+            // `cp -r new/ folder` puts what is in it into the folder, on some
+            // computers. `rsync -a new/ folder` does so on all.
+            let spills = source.ends_with('/') || source.ends_with("/.") || *source == ".";
+            if deep && spills {
                 found.add(to, How::Writes, true);
+            }
+            if !(deep && spills && run.program() == "rsync") {
+                let lands = Path::new(to).join(words::base(source));
+                found.add(&lands.to_string_lossy(), How::Writes, deep);
             }
         }
     }
@@ -420,6 +428,12 @@ fn tar(words: &[Word], found: &mut Touches) {
     let into = args.values(&["-C", "--directory"]);
     into.for_each(|to| found.add(to, if unpacks { How::Writes } else { How::Looks }, false));
     if packs {
+        // `tar czf x.tgz -C ~ .codex` packs `~/.codex`.
+        for folder in args.values(&["-C", "--directory"]) {
+            let folder = folder.trim_end_matches('/');
+            let named = args.plain.iter().filter(|name| !name.starts_with(['/', '~', '$']));
+            named.for_each(|name| found.add(&format!("{folder}/{name}"), How::Reads, true));
+        }
         found.deep(args.plain, How::Reads);
     }
 }
@@ -676,8 +690,10 @@ fn language(run: &Run, found: &mut Touches) {
     let text = text.or(if from_input { run.fed.as_deref() } else { None });
     if let Some(text) = text {
         tools::code(run.program(), text, found);
-        let in_place = words.iter().any(|w| {
+        let own = crate::touches::own_options(run);
+        let in_place = words.iter().enumerate().any(|(at, w)| {
             matches!(run.program(), "perl" | "ruby")
+                && at < own
                 && w.text.starts_with('-')
                 && !w.text.starts_with("--")
                 && w.text.contains('i')

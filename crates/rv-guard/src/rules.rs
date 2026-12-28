@@ -7,23 +7,50 @@
 pub mod agent_settings;
 pub(crate) mod downloads;
 pub mod folders;
+mod fresh;
 pub mod key_files;
+mod key_names;
 mod names;
+mod own_programs;
 pub mod rv_itself;
 
 use std::path::Path;
 
-use rv_core::{Deed, RuleId, Stop, ToolCall};
+use rv_core::{CallKind, Deed, RuleId, Stop, ToolCall};
 use rv_packs::Hit;
 use rv_shell::{Reading, Run};
 
 use crate::{Around, databases};
 
+/// What becomes of the things that a command prints or loads.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Goes {
+    /// The names it prints reach a command that may open them.
+    names_go_on: bool,
+    /// All that it prints goes to a command that shows only what the keys in
+    /// it are called.
+    only_key_names: bool,
+    /// The keys it loads only go to a program of the project.
+    only_own_program: bool,
+}
+
+impl Goes {
+    fn of(at: usize, runs: &[Run], call: &ToolCall) -> Self {
+        // `cat .env >&2 | cut -d= -f1` goes past the pipe.
+        let is_beside = matches!(&call.kind, CallKind::Shell(text) if text.contains(">&2") || text.contains("> &2"));
+        Self {
+            names_go_on: names::go_on(at, runs),
+            only_key_names: !is_beside && key_names::only_next(at, runs),
+            only_own_program: own_programs::only_get_them(at, runs),
+        }
+    }
+}
+
 /// Every rule for one of these commands. The first stop is the one that a
 /// person reads.
 pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let Some(run) = reading.runs.get(at) else { return Vec::new() };
-    let seen = rv_itself::touch::look(run, names::go_on(at, &reading.runs), call, around);
+    let seen = rv_itself::touch::look(run, Goes::of(at, &reading.runs, call), call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     stops.extend(key_files::on_run(&seen, call, around));
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
@@ -32,7 +59,9 @@ pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Aro
         given: &|name| databases::given(at, reading, name),
         far: &|name| databases::is_far(run, name, call, around),
     };
-    stops.extend(rv_packs::hits_with(run, &facts).iter().map(|hit| of_pack(hit, run)));
+    let hits = rv_packs::hits_with(run, &facts).into_iter();
+    let hits = hits.filter(|hit| !fresh::is_spared(hit.rule.id, at, &reading.runs, call, around));
+    stops.extend(hits.map(|hit| of_pack(&hit, run)));
     let places = folders::on_run(at, &reading.runs, call, around);
     if run.is_elsewhere() {
         // The first one is shown. `ssh host 'rm -rf ~'` is about the home

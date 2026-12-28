@@ -147,16 +147,72 @@ pub(super) fn strings(code: &str) -> Vec<String> {
     found
 }
 
+/// Words with which a program starts another one.
+const CALLS: [&str; 8] =
+    ["system", "popen", "subprocess", "exec", "spawn", "child_process", "check_", "os.execute"];
+
+/// Whether a program only has texts in it that would start something, and
+/// none of them is run: it puts them into notes, or prints them.
+fn only_quotes(program: &str, code: &str) -> bool {
+    // Python runs a text with these too.
+    const RUNS_TEXT: [&str; 13] = [
+        "timeit",
+        "rofile",
+        "pdb",
+        "doctest",
+        "trace",
+        "runsource",
+        "runcode",
+        "Interactive",
+        "runpy",
+        "pickle",
+        "marshal",
+        "yaml",
+        "ctypes",
+    ];
+    const NOTES: [&str; 13] = [
+        ".md", ".mdx", ".txt", ".json", ".jsonl", ".html", ".css", ".csv", ".tsv", ".svg", ".rst",
+        ".swift", ".log",
+    ];
+    const SCRIPTS: [&str; 18] = [
+        ".py", ".pyw", ".pth", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".tsx", ".sh",
+        ".bash", ".zsh", ".command", ".rb", ".pl", ".php", ".lua",
+    ];
+    let strings = strings(code);
+    let names = |ends: &[&str]| strings.iter().any(|text| ends.iter().any(|e| text.ends_with(e)));
+    let keeps = ["write", "dump", "\"w", "'w", "\"a\"", "'a'", "file=", "copy", "stdout"];
+    let is_kept = keeps.iter().any(|word| code.contains(word));
+    mentions::says(program, code, &CALLS) == Some(false)
+        && !RUNS_TEXT.iter().any(|word| code.contains(word))
+        && !names(&SCRIPTS)
+        && (!is_kept || names(&NOTES))
+}
+
+/// Like [`called`], for a program whose output goes into a file. What it
+/// prints may be run from there.
+pub(super) fn called_or_printed(program: &str, code: &str) -> Vec<String> {
+    let found = called(program, code);
+    if !found.is_empty() || !CALLS.iter().any(|call| code.contains(call)) {
+        return found;
+    }
+    strings(code)
+}
+
 /// The strings of a program that starts others, each one shell text.
 pub(super) fn called(program: &str, code: &str) -> Vec<String> {
-    const CALLS: [&str; 8] =
-        ["system", "popen", "subprocess", "exec", "spawn", "child_process", "check_", "os.execute"];
     // `rm -rf x` in backticks starts it in these, and is a text in JavaScript.
     let ticks = ["ruby", "perl", "php"].iter().any(|name| program.starts_with(name));
     if !CALLS.iter().any(|call| code.contains(call)) && !(ticks && code.contains('`')) {
         return Vec::new();
     }
-    let strings = strings(code);
+    if only_quotes(program, code) {
+        return Vec::new();
+    }
+    let strings = mentions::handed_on(program, code).unwrap_or_else(|| strings(code));
+    if strings.is_empty() {
+        // It starts something all the same.
+        return vec![String::new()];
+    }
     let joined = strings.join(" ");
     strings.into_iter().chain([joined]).collect()
 }
@@ -200,7 +256,9 @@ pub(super) fn code(program: &str, code: &str, found: &mut Touches) {
         program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'),
         "python" | "node" | "bun" | "deno"
     ) || !called(program, code).is_empty()
-        || SHELLS.iter().any(|word| code.contains(word));
+        || SHELLS.iter().any(|word| code.contains(word))
+            && mentions::says(program, code, &["execa", "zx", "shell", "Popen", "run"])
+                != Some(false);
     let strings: Vec<String> = mentions::used(program, code, is_command)
         .unwrap_or_else(|| strings(code))
         .into_iter()

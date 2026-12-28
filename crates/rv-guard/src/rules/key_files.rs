@@ -9,6 +9,7 @@
 //! be given away, and adding a server to `known_hosts`.
 
 mod dotenv;
+mod left_out;
 mod names;
 mod own;
 
@@ -18,6 +19,7 @@ use rv_core::paths::COMMAND_NAME;
 use rv_core::{Stop, ToolCall};
 use rv_shell::Run;
 
+use crate::rules::folders::is_in_a_cache;
 use crate::rules::rv_itself::spots::Name;
 use crate::rules::rv_itself::touch::{How, Look};
 use crate::rules::rv_itself::words;
@@ -34,12 +36,31 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
             let harm = "reads a key from your keyring";
             found.push(with_list(rules::stop("secrets/secret-service", harm, &run.line())));
         }
+        // A copy of a folder takes the logins in it along: `cp -r ~/.pi/agent`.
+        // A search of one only shows the lines it asks for.
+        let copies = matches!(run.program(), "cp" | "ditto" | "rsync" | "scp" | "tar" | "zip");
+        let left_out = if copies { left_out::by(run) } else { Vec::new() };
         for touch in touches {
             let place = || places::of_word(&touch.text, run, call, around);
+            // `rm -rf ~/.cache/x/.[!.]*` means whatever is there. The whole
+            // folder may go too.
+            let is_swept = touch.how == How::Removes
+                && words::has_glob(&touch.text)
+                && place().is_some_and(|place| {
+                    is_in_a_cache(&place, &around.home) && places::real(&place) == place
+                });
+            if is_swept {
+                continue;
+            }
+            let takes_all = copies && touch.deep && touch.how.opens();
+            let takes = if takes_all { Takes::AllBut(&left_out) } else { Takes::Named };
+            // The list of computers may be read, and not given to one of them.
+            let is_sent = matches!(run.program(), "scp" | "sftp" | "rsync" | "curl" | "tar")
+                && touch.text.ends_with(".ssh/config");
             found.extend(judge(
                 &touch.name,
-                touch.how,
-                touch.deep,
+                if is_sent { How::Unknown } else { touch.how },
+                Depth { deep: touch.deep, takes },
                 place,
                 &touch.text,
                 &run.line(),
@@ -69,13 +90,32 @@ fn file(path: &Path, how: How, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let place = places::of_file(path, call, around);
     let name = Name::of_place(&place, around);
     let shown = path.display().to_string();
-    judge(&name, how, false, || Some(place.clone()), &shown, &shown).into_iter().collect()
+    let depth = Depth { deep: false, takes: Takes::Named };
+    judge(&name, how, depth, || Some(place.clone()), &shown, &shown).into_iter().collect()
+}
+
+/// How much below a name a command opens.
+#[derive(Clone, Copy)]
+struct Depth<'a> {
+    /// Everything below it, for rv's own folders.
+    deep: bool,
+    takes: Takes<'a>,
+}
+
+/// What a command keeps of a folder.
+#[derive(Clone, Copy)]
+enum Takes<'a> {
+    /// Only what it names.
+    Named,
+    /// Everything below it, as a copy or an archive, but not what these
+    /// patterns leave out.
+    AllBut(&'a [&'a str]),
 }
 
 fn judge(
     name: &Name,
     how: How,
-    deep: bool,
+    Depth { deep, takes }: Depth<'_>,
     place: impl Fn() -> Option<PathBuf>,
     shown: &str,
     part: &str,
@@ -100,17 +140,26 @@ fn judge(
         }
         None => {}
     }
-    let row = names::find(name).filter(|row| !row.is_to_share(name, how))?;
+    let row = names::find(name, takes).filter(|row| !row.is_to_share(name, how))?;
     let file = words::base(shown);
+    // Neither shows a key, and undo keeps the file that is fetched again.
+    if matches!(how, How::Loads | How::Fetches) && row.is_dotenv() {
+        return None;
+    }
+    if how == How::Names && row.is_dotenv() && place().is_some_and(|at| dotenv::is_plain(&at)) {
+        return None;
+    }
     if how.opens() && row.is_dotenv() {
         let names = place().map(|place| dotenv::names(&place)).unwrap_or_default();
         return Some(Stop { names, ..rules::stop(row.id, &format!("{file} holds keys"), part) });
     }
     let harm = match (how, row.kind) {
-        (How::Reads | How::Unknown, _) => format!("opens {file}, which holds keys"),
+        (How::Names | How::Loads | How::Reads | How::Unknown, _) => {
+            format!("opens {file}, which holds keys")
+        }
         (How::Removes, _) => format!("takes away {file}, which holds keys"),
-        (How::Writes, Kind::Home) => format!("changes {file}, which holds keys"),
-        (How::Writes, _) if place().is_some_and(|place| place.exists()) => {
+        (How::Writes | How::Fetches, Kind::Home) => format!("changes {file}, which holds keys"),
+        (How::Writes | How::Fetches, _) if place().is_some_and(|place| place.exists()) => {
             format!("replaces {file}, which holds keys")
         }
         (How::Adds, Kind::Home) => format!("changes {file}, which holds keys"),

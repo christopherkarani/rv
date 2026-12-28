@@ -109,11 +109,13 @@ fn what_a_person_asked_is_the_name_of_the_job() {
 #[test]
 fn an_agent_in_a_box_is_seen_at_work() {
     let world = World::new();
+    // Not `git reset --hard`: this project is in a temporary folder, where Git
+    // may throw changes away.
     world.agent(
         "ask() { printf '{\"session_id\":\"b\",\"cwd\":\"%s\",\"hook_event_name\":\"PreToolUse\",\
          \"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"%s\"}}' \"$PWD\" \"$1\" \
          | \"$HOME/.rv/bin/rv\" hook claude > /dev/null; }; \
-         ask 'npm run build'; echo new > new.txt; ask 'git reset --hard'; \
+         ask 'npm run build'; echo new > new.txt; ask 'git push --force'; \
          while [ ! -f \"$HOME/go\" ]; do sleep 0.1; done",
     );
     let mut terminal = terminal(&world);

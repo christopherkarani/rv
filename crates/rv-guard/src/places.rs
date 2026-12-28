@@ -10,6 +10,7 @@ use rv_core::ToolCall;
 use rv_shell::{Run, START, TEMP, TOP, Word};
 
 use crate::Around;
+use crate::rules::rv_itself::words::{glob_matches, has_glob};
 
 /// Where a command's word points, by its text alone. `None` when the word
 /// starts with something rv does not know, or the command runs in a folder
@@ -82,6 +83,106 @@ pub fn of_file(path: &Path, call: &ToolCall, around: &Around) -> PathBuf {
     let known = path.to_str().and_then(|text| from_home_or_root(text, around));
     let from = call.cwd.as_deref().unwrap_or(Path::new("/"));
     tidy(&known.unwrap_or_else(|| from.join(path)))
+}
+
+/// Folders right in the home folder with what a person collects there. No
+/// program makes that again.
+const COLLECTED: [&str; 14] = [
+    "applications",
+    "desktop",
+    "documents",
+    "downloads",
+    "dropbox",
+    "google drive",
+    "library",
+    "movies",
+    "music",
+    "onedrive",
+    "pictures",
+    "public",
+    "templates",
+    "videos",
+];
+
+/// The project, or without Git the folder that the agent runs in.
+pub(crate) fn workplace<'a>(call: &'a ToolCall, around: &'a Around) -> Option<&'a Path> {
+    let here = call.cwd.as_deref().filter(|here| is_workplace(here, &around.home));
+    around.project.as_deref().or(here)
+}
+
+/// Whether an agent that runs in this folder works on what is in it, although
+/// there is no Git project: `~/shop`, but not the home folder, `~/Documents`
+/// or `~/.config/app`.
+fn is_workplace(folder: &Path, home: &Path) -> bool {
+    let is_one = |folder: &Path, home: &Path| {
+        let rest = folder.strip_prefix(home).ok().and_then(Path::to_str);
+        let Some(rest) = rest.filter(|_| is_in(folder, home)) else { return false };
+        let rest = rest.to_lowercase();
+        let mut names = rest.split('/');
+        !rest.is_empty()
+            && !COLLECTED.contains(&&*rest)
+            && !rest.starts_with("library/")
+            && !names.any(|name| name.starts_with('.'))
+    };
+    is_one(folder, home) && is_one(&real(folder), &real(home))
+}
+
+/// Whether a Git project lies anywhere in what `rm` would take away here:
+/// `clients` with `clients/shop/.git`, a worktree, whose `.git` is a file, or
+/// what `shop*` matches. Also when there is too much in it to look at all.
+/// Packages that were downloaded are not looked at.
+pub(crate) fn holds_a_repository(place: &Path) -> bool {
+    // A folder that a build fills can hold tens of thousands of files.
+    const MOST: usize = 60_000;
+    const DOWNLOADED: [&str; 3] = ["node_modules", ".venv", "bower_components"];
+    let mut left = MOST;
+    // The names in a folder, and whether each is a folder too.
+    let mut inside = |folder: &Path| -> Option<Vec<(String, bool)>> {
+        let Ok(entries) = std::fs::read_dir(folder) else { return Some(Vec::new()) };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            left = left.checked_sub(1)?;
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            names.push((entry.file_name().to_string_lossy().into_owned(), is_folder));
+        }
+        Some(names)
+    };
+    // What the patterns in the place's name stand for.
+    let mut folders = vec![PathBuf::new()];
+    for part in place {
+        let part = part.to_string_lossy();
+        if !has_glob(&part) {
+            folders.iter_mut().for_each(|folder| folder.push(&*part));
+            continue;
+        }
+        if part.contains("**") {
+            // It may be any folder below, and none.
+            break;
+        }
+        // `shop*(N)`: what stands in the brackets is about the matches.
+        let pattern = part.split('(').next().unwrap_or("");
+        let mut matched = Vec::new();
+        for folder in &folders {
+            let Some(names) = inside(folder) else { return true };
+            let names = names.iter().filter(|(name, _)| glob_matches(pattern, name));
+            matched.extend(names.map(|(name, _)| folder.join(name)));
+        }
+        folders = matched;
+    }
+    // A link goes by itself, without what it leads to.
+    folders.retain(|folder| folder.symlink_metadata().is_ok_and(|it| it.is_dir()));
+    while let Some(folder) = folders.pop() {
+        if folder.file_name().is_some_and(|name| DOWNLOADED.iter().any(|it| name == *it)) {
+            continue;
+        }
+        let Some(names) = inside(&folder) else { return true };
+        if names.iter().any(|(name, _)| name == ".git") {
+            return true;
+        }
+        let names = names.iter().filter(|(_, is_folder)| *is_folder);
+        folders.extend(names.map(|(name, _)| folder.join(name)));
+    }
+    false
 }
 
 /// The same place with links followed, as far as it exists on the disk.

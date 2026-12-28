@@ -1,5 +1,6 @@
 //! The files that hold keys, by name.
 
+use super::{Takes, left_out};
 use crate::rules::rv_itself::spots::{Fit, Name};
 use crate::rules::rv_itself::touch::How;
 use crate::rules::rv_itself::words::glob_matches;
@@ -35,6 +36,8 @@ impl KeyFile {
         let is_open = |file: &String| {
             file.ends_with(".pub") && how.opens()
                 || file == "known_hosts" && matches!(how, How::Reads | How::Adds)
+                // Which computers there are, and which key opens which.
+                || file == "config" && how == How::Reads
         };
         // Also with links followed: `x.pub` can lead to the private key.
         self.path == ".ssh" && name.readings().all(|parts| parts.last().is_some_and(is_open))
@@ -85,12 +88,36 @@ pub(super) const KEY_FILES: [KeyFile; 34] = [
     row("secrets/host-antigravity-auth", ".gemini/oauth_creds.json", Kind::Home),
 ];
 
-/// The first row a name fits.
-pub(super) fn find(name: &Name) -> Option<&'static KeyFile> {
+/// The first row a name fits. When the command keeps all that is below the
+/// name, a folder on the way to a key file counts too.
+pub(super) fn find(name: &Name, takes: Takes) -> Option<&'static KeyFile> {
     KEY_FILES.iter().find(|row| match row.kind {
         Kind::Name => name.readings().any(|parts| parts.last().is_some_and(|p| is(p, row.path))),
         Kind::EnvVariant => name.readings().any(|parts| parts.last().is_some_and(|p| variant(p))),
-        Kind::Home => name.in_any(row.path) == Some(Fit::Inside),
+        Kind::Home => {
+            // A Mac's own certificates, which everybody has.
+            let is_apples = |parts: &[String]| parts.first().is_some_and(|p| p == "system");
+            let is_inside = name.in_any(row.path) == Some(Fit::Inside)
+                && !(row.path == "library/keychains" && name.readings().all(is_apples));
+            let is_taken = || match takes {
+                Takes::Named => false,
+                Takes::AllBut(left_out) => {
+                    is_on_the_way(name, row.path) && !left_out::has(left_out, row.path)
+                }
+            };
+            is_inside || is_taken()
+        }
+    })
+}
+
+/// Whether the name is a folder of the home folder that holds `path`: `~/.pi`
+/// and `~/.pi/agent` hold `.pi/agent/auth.json`. The home folder itself does
+/// not count, and neither does a project's own `.pi`.
+fn is_on_the_way(name: &Name, path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).any(|end| {
+        let folder = parts.get(..end).unwrap_or_default().join("/");
+        name.below_home(&folder).iter().any(|rest| rest.is_empty())
     })
 }
 

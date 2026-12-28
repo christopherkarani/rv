@@ -27,7 +27,10 @@ pub(crate) fn lower_case(program: &mut Word) {
 }
 
 /// Programs that never run their arguments, whatever those say.
-const NEVER_RUN: [&str; 66] = [
+const NEVER_RUN: [&str; 68] = [
+    // They look for a command that runs already: `pgrep -f "rm -rf x"`.
+    "pgrep",
+    "pkill",
     "echo",
     "printf",
     "print",
@@ -97,6 +100,33 @@ const NEVER_RUN: [&str; 66] = [
     "notify-send",
 ];
 
+/// Whether this is a program of the project, by its path or by the file it is
+/// in: `./guard 'rm -rf x'`, `python3 judge.py 'rm -rf x'`. A dangerous
+/// command that it is given is mostly something for it to look at.
+/// Gives that file.
+pub(crate) fn own_file(words: &[Word]) -> Option<&str> {
+    const LANGUAGES: [&str; 8] = ["node", "bun", "deno", "tsx", "python", "python3", "ruby", "php"];
+    const ENDS: [&str; 7] = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".php"];
+    let (program, args) = words.split_first()?;
+    let name = program.text.as_str();
+    let is_installed = ["node_modules/", "venv/", "vendor/"].iter().any(|at| name.contains(at));
+    // Something that calls itself rv is not taken at its word.
+    let is_named_rv = ["/rv", "/rv-cli"].iter().any(|end| name.ends_with(end));
+    let is_path =
+        name.contains('/') && !name.starts_with(['/', '~', '$']) && !is_installed && !is_named_rv;
+    let mut args = args.iter().map(|word| word.text.as_str()).filter(|word| *word != "run");
+    let file = args.find(|word| !word.starts_with('-')).unwrap_or("");
+    let is_language = LANGUAGES.contains(&name.rsplit('/').next().unwrap_or(""))
+        && ENDS.iter().any(|end| file.ends_with(end));
+    if !program.exact {
+        None
+    } else if is_path {
+        Some(name)
+    } else {
+        is_language.then_some(file)
+    }
+}
+
 /// Whether a program's name means the installed rv, or one that its own
 /// repository built. `./rv` and `/tmp/rv` are somebody else's until shown
 /// otherwise.
@@ -119,7 +149,7 @@ pub fn is_rv(name: &str) -> bool {
 /// `hyperfine 'rm -rf x'`, `foo --command "rm -rf x"`. A text of several
 /// lines counts only behind such an option; elsewhere it is somebody's prose.
 /// Also says whether it stands behind one.
-pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
+pub(crate) fn may_run(words: &[Word], trusts_own: bool) -> impl Iterator<Item = (&str, bool)> {
     const OPTIONS: [&str; 14] = [
         "-c",
         "-lc",
@@ -164,7 +194,8 @@ pub(crate) fn may_run(words: &[Word]) -> impl Iterator<Item = (&str, bool)> {
     let program = name.rsplit('/').next().unwrap_or("");
     // `guard explain 'rm -rf x'` answers a question about the text.
     let asks = |word: &Word| matches!(&*word.text, "explain" | "test" | "judge" | "classify");
-    let runs = !NEVER_RUN.contains(&program) && !is_rv(name);
+    let runs =
+        !NEVER_RUN.contains(&program) && !is_rv(name) && !(trusts_own && own_file(words).is_some());
     words.iter().zip(words.iter().skip(1)).filter_map(move |(before, word)| {
         // `tar --to-command='rm x'`
         let is_option = |name: &str| name.starts_with("--") || OPTIONS.contains(&name);

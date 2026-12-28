@@ -81,6 +81,8 @@ pub(crate) fn touches(run: &Run) -> Vec<Touch> {
         "sort" => found.extend(valued(args, &["o", "output"])),
         _ => {}
     }
+    // No file is called nothing: `d=""; rm -rf "$d"` deletes none.
+    found.retain(|touch| !touch.word.exact || !touch.word.text.is_empty());
     found
 }
 
@@ -190,6 +192,24 @@ fn copies(run: &Run) -> Vec<Touch> {
     found
 }
 
+/// How many of the arguments can be options of `perl` or `ruby` itself. In
+/// `perl -e 'exec @ARGV' find x -iname y` the words from `find` on are for the
+/// program; the options of an editor there still count.
+pub(crate) fn own_options(run: &Run) -> usize {
+    let args = run.args();
+    let code = run.code.and_then(|at| at.checked_sub(1));
+    let Some(code) = code.filter(|_| matches!(run.program(), "perl" | "ruby")) else {
+        return args.len();
+    };
+    let rest = args.get(code + 1..).unwrap_or(&[]);
+    let first = rest.iter().position(|word| !word.text.starts_with('-'));
+    let edits = |word: &Word| {
+        let name = word.text.rsplit('/').next().unwrap_or("");
+        matches!(name, "perl" | "ruby" | "sed" | "gsed")
+    };
+    first.filter(|_| !rest.iter().any(edits)).map_or(args.len(), |first| code + 1 + first)
+}
+
 /// Programs that change a file in place: `sed -i`, `perl -pi -e`,
 /// `gawk -i inplace`.
 fn edits(run: &Run) -> Vec<Touch> {
@@ -198,7 +218,7 @@ fn edits(run: &Run) -> Vec<Touch> {
     let text = code.and_then(|at| args.get(at)).map_or("", |w| w.text.as_str());
     let program = run.program();
     let awk = program.ends_with("awk");
-    let in_place = args.iter().enumerate().any(|(at, word)| {
+    let in_place = args.iter().take(own_options(run)).enumerate().any(|(at, word)| {
         let option = word.text.as_str();
         if option.starts_with("--") {
             return option.starts_with("--in-place");

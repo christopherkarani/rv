@@ -2858,7 +2858,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rv-box"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "rv-browser"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "age",
  "base64 0.23.1",
@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "rv-cli"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "rv-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "serde",
@@ -2938,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "rv-guard"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "rv-core",
  "rv-packs",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "rv-hooks"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "rv-core",
  "rv-testkit",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "rv-keys"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "age",
  "apple-native-keyring-store",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "rv-known"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "aho-corasick",
  "regex",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "rv-log"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "rv-core",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "rv-mcp"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3042,14 +3042,14 @@ dependencies = [
 
 [[package]]
 name = "rv-packs"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "rv-shell",
 ]
 
 [[package]]
 name = "rv-shell"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "brush-parser",
  "rv-core",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "rv-testkit"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "rv-core",
  "serde",
@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "rv-undo"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "rustix",

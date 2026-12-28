@@ -32,6 +32,12 @@ ask() {
 }
 is '"deny"' "$(ask 'git reset --hard')"
 [ -z "$(ask 'git status')" ] || { echo "try: rv stops git status" >&2; exit 1; }
+if [ "${SIGNED:-}" = 1 ]; then
+  # The anonymous counts: without a key in the build, rv would say that this
+  # build sends nothing.
+  grep -q '^posthog_key=phc_' "$home/install.sh" || { echo "try: install.sh has no key for its counts" >&2; exit 1; }
+  is "RV_ANALYTICS is set" "$(clean "$home/.local/bin/rv" analytics)"
+fi
 if [ "$(uname -s)" = Darwin ] && [ "${SIGNED:-}" = 1 ]; then
   codesign --verify --strict "$home/.rv/bin/rv"
   is "source=Notarized Developer ID" \

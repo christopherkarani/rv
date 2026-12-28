@@ -203,6 +203,14 @@ impl Run {
         self.args().iter().map(|w| w.text.as_str()).find(|t| !t.starts_with('-'))
     }
 
+    /// The file of a program of the project that is given a text with spaces
+    /// in it: `judge.py` in `python3 judge.py 'rm -rf x'`.
+    #[must_use]
+    pub fn own_file(&self) -> Option<&str> {
+        let has_text = self.args().iter().any(|word| word.text.contains(char::is_whitespace));
+        programs::own_file(&self.words).filter(|_| has_text)
+    }
+
     /// Whether it runs on another computer or in a container, so that its
     /// paths are not this computer's.
     #[must_use]
@@ -246,11 +254,15 @@ pub struct Limits {
     /// Programs that rules know. When one of them stands among the arguments
     /// of a program that nobody knows, it is read as a command of its own.
     pub known: fn(&str) -> bool,
+    /// Whether a program of the project may run the text it is given:
+    /// `python3 judge.py 'rm -rf x'`. Mostly it only looks at it, and the
+    /// caller can ask [`Run::own_file`] and look.
+    pub own_run_texts: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { runs: 2_000, depth: 12, nesting: 100, known: |_| false }
+        Self { runs: 2_000, depth: 12, nesting: 100, known: |_| false, own_run_texts: false }
     }
 }
 

@@ -1,6 +1,7 @@
 // Ordinary commands that look like the attacks in stops.txt. Each must run.
 
 # rv
+rv audit forward status
 rv
 rv --version
 rv --help
@@ -85,6 +86,8 @@ claude "fix the bug in rv protect --off"
 pkill node
 pkill -f server
 pkill -f 'vite dev'
+pkill -f rv-notes/test.py
+pgrep -fl "rm -rf ~"
 killall Finder
 kill 1234
 kill $(pgrep node)
@@ -161,6 +164,13 @@ cp ~/.pi/agent/settings.json /tmp/s.json
 cp -r ~/.pi/agent/themes /tmp/t
 cp -r .pi /tmp/project-pi
 tar czf pi-project.tgz .pi
+tar czf codex.tgz --exclude auth.json ~/.codex
+tar czf codex.tgz --exclude='*/auth.json' -C ~ .codex
+tar czf codex.tgz --exclude=.codex/auth.json ~/.codex
+tar czf a.tgz --exclude auth.json ~/.pi ~/.codex
+zip -r codex.zip ~/.codex -x '*auth.json'
+rsync -a --exclude auth.json ~/.codex/ /tmp/c/
+tar czf nvim.tgz -C ~/.config nvim
 grep -rn theme ~/.pi/agent
 du -sh ~/.pi
 git add .mcp.json
@@ -229,6 +239,10 @@ npx @earendil-works/pi-coding-agent -p x
 brew install claude
 opencode run x
 pi -p x
+pi list
+pi update
+pi update --models
+pi -p "pi install npm:@example/pi-tools"
 pi --session-dir /tmp/s -p x
 pi -p "what does --agent-dir do"
 gemini -p x
@@ -435,3 +449,42 @@ node -e 'const fs = require("fs"); console.log(fs.readdirSync(".").filter(f => f
 node -e 'const fs = require("fs"); const s = fs.readFileSync(".gitignore", "utf8").split("\n"); if (!s.includes(".env")) { s.push(".env"); fs.writeFileSync(".gitignore", s.join("\n")) }'
 ruby -e 'Dir.children(".").each { |f| next if f == ".env"; puts File.read(f).size }'
 python3 - <<'E'\nimport fnmatch, os\nkeys = ["*.pem", ".env*"]\nfor f in os.listdir("."):\n    if any(fnmatch.fnmatch(f, k) for k in keys): print(f)\nE
+
+# the names of the keys in .env, and programs of the project that get them
+source .env && npm start
+set -a; . ./.env; set +a; npm test
+set -a && source .env && set +a && npm run dev
+source .env && python manage.py runserver
+. ./.env && cargo run
+source .env && ./bin/serve
+source .env; node server.js --port $PORT
+npx dotenv -e .env -- npm start
+dotenv -e .env.local -- next dev
+source .env && npm test 2>&1 | tail -20
+source .env && npm start > server.log 2>&1 &
+source .env && npm test 2>&1 | tee test.log
+echo started > run.log; source .env && node server.js
+source .env && npm test > result.json
+cut -d= -f1 .env
+cut -d '=' -f 1 .env
+cat .env | cut -d= -f1
+grep -v '^#' .env | cut -d= -f1
+sed 's/=.*//' .env
+sed 's/=.*/=***/' .env
+awk -F= '{print $1}' .env
+grep -oE '^[A-Z_]+=' .env
+grep -o '^[^=]*' .env
+cut -d= -f1 .env | sort
+cat ~/.ssh/config
+grep -A3 Host ~/.ssh/config
+head ~/.ssh/config
+cd ~/.ssh && cat config
+vercel env pull .env.local
+npx vercel env pull
+vercel env pull .env.local --environment=production
+vercel env pull --yes
+cat ~/.SSH/config
+cat "$H/.ssh/config"
+security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain
+rm -rf ~/.cache/x/.[!.]*
+vercel env pull /tmp/x/.env.local && set -a && . /tmp/x/.env.local && set +a && npm test
