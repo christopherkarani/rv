@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts the add-on's Chromium with the libraries and fonts beside it.
+here=$(dirname "$(dirname "$(readlink -f "$0")")")
+export LD_LIBRARY_PATH="$here/lib" FONTCONFIG_FILE="$here/fonts.conf"
+exec "$here/chromium/headless-shell" "$@"
