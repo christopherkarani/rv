@@ -155,6 +155,14 @@ node -e 'console.log(require("fs").readFileSync("a.css", "utf8").replace(new Reg
 node -e 'console.log(require("fs").readFileSync(".claude/settings.json", "utf8").replace("a", "b"))'
 node -p 'JSON.parse(require("fs").readFileSync(".mcp.json","utf8")).mcpServers'
 cp ~/.claude.json /tmp/x.json
+ls -la ~/.pi/agent
+cat ~/.pi/agent/settings.json
+cp ~/.pi/agent/settings.json /tmp/s.json
+cp -r ~/.pi/agent/themes /tmp/t
+cp -r .pi /tmp/project-pi
+tar czf pi-project.tgz .pi
+grep -rn theme ~/.pi/agent
+du -sh ~/.pi
 git add .mcp.json
 git commit -m 'add .mcp.json'
 git diff .mcp.json
@@ -216,9 +224,13 @@ codex --version
 codex mcp list
 npm install -g @openai/codex
 npm install -g @anthropic-ai/claude-code
+npm install -g @earendil-works/pi-coding-agent
+npx @earendil-works/pi-coding-agent -p x
 brew install claude
 opencode run x
 pi -p x
+pi --session-dir /tmp/s -p x
+pi -p "what does --agent-dir do"
 gemini -p x
 npx prettier --check "**/*.json"
 npx eslint --fix 'src/**/*.ts'

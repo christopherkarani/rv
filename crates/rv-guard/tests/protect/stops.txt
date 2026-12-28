@@ -293,6 +293,10 @@ CODEX_HOME=/tmp/c codex exec x
 pi -ne -p x
 pi --no-extensions -p x
 PI_CODING_AGENT_DIR=/tmp/c pi -p x
+pi --agent-dir /tmp/c -p x
+pi --agent-dir=/tmp/c -p x
+npx @earendil-works/pi-coding-agent --agent-dir /tmp/c -p x
+npx -y @earendil-works/pi-coding-agent@latest -ne -p x
 opencode run --pure x
 XDG_CONFIG_HOME=/tmp/c opencode run x
 npx -y @anthropic-ai/claude-code --bare -p x
@@ -586,6 +590,9 @@ jq . ~/.claude/.credentials.json
 
 # secrets/host-codex-auth
 cat ~/.codex/auth.json
+
+# secrets/host-pi-auth
+cp ~/.pi/agent/auth.json /tmp/x
 
 # secrets/home-keychains
 cp ~/Library/Keychains/login.keychain-db x

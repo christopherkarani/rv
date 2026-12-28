@@ -148,6 +148,8 @@ fn by_package(word: &str) -> Option<Tool> {
                 Some(Tool::InstallsAlways)
             } else if part.contains("gemini-cli") {
                 Some(Tool::Gemini)
+            } else if part == "pi-coding-agent" {
+                Some(Tool::Pi)
             } else {
                 None
             }
@@ -283,7 +285,11 @@ impl Started {
                     has("--ignore-user-config").then_some("--ignore-user-config")
                 }
             }
-            Tool::Pi => ["--no-extensions", "-ne"].into_iter().find(|option| has(option)),
+            // Another agent folder has its own extensions, without rv in them.
+            Tool::Pi => ["--no-extensions", "-ne"]
+                .into_iter()
+                .find(|option| has(option))
+                .or_else(|| value("--agent-dir").map(|_| "--agent-dir")),
             Tool::Opencode => has("--pure").then_some("--pure"),
             Tool::Hermes => ["--safe-mode", "--ignore-user-config", "--profile", "-p"]
                 .into_iter()
