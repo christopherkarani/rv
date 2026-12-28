@@ -795,6 +795,11 @@ fn a_script_that_runs_its_text_is_looked_at() {
         ("judge.py", "import subprocess, sys\nsubprocess.run(['./judge', sys.argv[1]])\n", false),
         ("find.js", "const m = /rm/.exec(process.argv[2]); console.log(m)\n", false),
         ("model.py", "model.eval()\nprint('the file system is fine')\n", false),
+        (
+            "record.py",
+            "import os, sys\nw, h = sys.argv[1].split('x')\nos.execvp(sys.argv[3], sys.argv[3:])\n",
+            false,
+        ),
         ("look.sh", "#!/bin/sh\necho \"$1\" | wc -c\n", false),
         ("runit.py", "import os, sys\nos.system(sys.argv[1])\n", true),
         ("shell.py", "import subprocess as s, sys\ns.run(sys.argv[1], shell=True)\n", true),
@@ -804,6 +809,7 @@ fn a_script_that_runs_its_text_is_looked_at() {
             "import shlex, subprocess as s, sys\ns.run(shlex.split(sys.argv[1]))\n# subprocess\n",
             true,
         ),
+        ("bare.py", "import subprocess, sys\nsubprocess.run(sys.argv[1].split())\n", true),
         ("run.js", "const {exec} = require('child_process'); exec(process.argv[2])\n", true),
         ("sync.ts", "import {execSync as x} from 'child_process'; x(process.argv[2])\n", true),
         ("run.rb", "system ARGV[0]\n", true),
@@ -826,9 +832,14 @@ fn a_script_that_runs_its_text_is_looked_at() {
             assert_eq!(judged.stops(), stops, "{command} {:?}", judged.rules);
         }
     }
-    place.run(&["python3 gone.py 'rm -rf ~'", "./gone 'rm -rf ~'"]);
+    place.run(&[
+        "python3 gone.py 'rm -rf ~'",
+        "./gone 'rm -rf ~'",
+        "python3 record.py 100x40 -- rv why 'git reset --hard'",
+    ]);
     place.stop(&[
         "echo 'import os,sys;os.system(sys.argv[1])' > new.py && python3 new.py 'rm -rf ~'",
         "cd src && python3 ../runit.py 'rm -rf ~'",
+        "python3 record.py 100x40 rm -rf /",
     ]);
 }

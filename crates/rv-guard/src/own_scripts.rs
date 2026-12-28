@@ -69,9 +69,12 @@ fn hands_on(script: &str, file: &str) -> bool {
         "`#{",
         "Open3",
     ];
-    // `subprocess.run(shlex.split(text))` runs it as well.
+    // `subprocess.run(shlex.split(text))` runs it as well. Only what cuts at
+    // spaces makes a command of a text: `size.split("x")` does not.
     let splits = || {
-        ["shlex.split", ".split("].iter().any(|word| script.contains(word))
+        ["shlex.split(", ".split()", ".split(' ')", ".split(\" \")"]
+            .iter()
+            .any(|word| script.contains(word))
             && ["subprocess", "os.exec", "spawn"].iter().any(|word| script.contains(word))
     };
     let first = script.lines().next().unwrap_or("");
