@@ -154,34 +154,16 @@ fn close(
     is_busy: Option<std::time::Duration>,
     w: usize,
 ) -> (String, Vec<Line>, Vec<Bound>) {
-    let mut body = Vec::new();
-    let mut is_working = false;
-    for (number, id) in boxes.iter().enumerate() {
-        let jobs = term.world.jobs_of_box(id);
-        let Some(last) = jobs.last() else { continue };
-        if number > 0 {
-            body.push(Line::new());
-        }
-        if boxes.len() > 1 {
-            body.push(Line::new().bold(&last.who).plain(" ").grey(&cut(&last.place, w)));
-        }
-        // What the agent was asked: its words, only shown.
-        for job in &jobs {
-            let state = if job.works() {
-                is_working = true;
-                Line::new().tone(Tone::Amber, "is cut off")
-            } else {
-                Line::new().grey(
-                    &job.ended
-                        .map(|at| format!("done {}", crate::look::clock(at)))
-                        .unwrap_or_default(),
-                )
-            };
-            let ask = cut(&job.ask, w.saturating_sub(state.width() + 2));
-            body.push(Line::new().plain(&ask).beside(state, w));
-        }
+    // A box that ended meanwhile has nothing left to close.
+    let boxes: Vec<&String> =
+        boxes.iter().filter(|id| !term.world.jobs_of_box(id).is_empty()).collect();
+    if boxes.is_empty() {
+        let keys = vec![("esc", "close".to_owned(), Act::Close)];
+        let body = vec![Line::new().grey("That box is closed already.")];
+        return ("Close the box?".to_owned(), body, keys);
     }
-    body.push(Line::new());
+    let is_working =
+        boxes.iter().any(|id| term.world.jobs_of_box(id).iter().any(|job| job.works()));
     let says = match (is_working, boxes.len()) {
         (true, 1) => {
             "What it is doing now is cut off. What it changed comes home, and rv undo takes it back."
@@ -196,7 +178,15 @@ fn close(
             "Nothing is running in them. What they changed comes home, and rv undo takes it back."
         }
     };
-    body.extend(wrap(says, w).iter().map(|line| Line::new().grey(line)));
+    let warning = wrap(says, w);
+    // The frame, the warning and the spinner always have room; the jobs get
+    // what is left.
+    let room = term.rows.saturating_sub(5 + 1 + warning.len() + 2);
+    let mut body = jobs_to_close(term, &boxes, room, w);
+    body.push(Line::new());
+    body.extend(warning.iter().map(|line| Line::new().grey(line)));
+    let boxes: Vec<String> = boxes.into_iter().cloned().collect();
+    let boxes = boxes.as_slice();
     let title = match boxes {
         [one] => {
             let who =
@@ -216,6 +206,69 @@ fn close(
     }
     keys.push(("esc", "not now".to_owned(), Act::Close));
     (title, body, keys)
+}
+
+/// The jobs that closing stops, in `room` lines: in each box the working ones
+/// first, then the newest that are done, then how many earlier ones are not
+/// named. What the agents were asked is only shown.
+fn jobs_to_close(term: &Term, boxes: &[&String], room: usize, w: usize) -> Vec<Line> {
+    let many = boxes.len() > 1;
+    let all: Vec<Vec<&super::world::Job>> = boxes
+        .iter()
+        .map(|id| {
+            let mut jobs = term.world.jobs_of_box(id);
+            // Working first, then the newest.
+            jobs.sort_by_key(|job| (!job.works(), std::cmp::Reverse(job.began)));
+            jobs
+        })
+        .collect();
+    // What each box needs at least: a gap and its name, its working jobs,
+    // and one line for the rest.
+    let least = |jobs: &[&super::world::Job]| {
+        let working = jobs.iter().filter(|job| job.works()).count();
+        let rest = usize::from(working < jobs.len());
+        usize::from(many) * 2 + working + rest
+    };
+    let mut free = room.saturating_sub(all.iter().map(|jobs| least(jobs)).sum());
+    let mut body = Vec::new();
+    for (number, jobs) in all.iter().enumerate() {
+        let Some(newest) = jobs.iter().max_by_key(|job| job.began) else { continue };
+        if many {
+            if number > 0 {
+                body.push(Line::new());
+            }
+            body.push(Line::new().bold(&newest.who).plain(" ").grey(&cut(&newest.place, w)));
+        }
+        let working = jobs.iter().filter(|job| job.works()).count();
+        let done = jobs.len() - working;
+        // The line kept for the rest can name a job itself.
+        let named = if done <= free + 1 {
+            free = (free + 1).saturating_sub(done).min(free);
+            done
+        } else {
+            std::mem::take(&mut free)
+        };
+        for job in jobs.iter().take(working + named) {
+            let state = if job.works() {
+                Line::new().tone(Tone::Amber, "is cut off")
+            } else {
+                let at = job.ended.map(|at| format!("done {}", crate::look::clock(at)));
+                Line::new().grey(&at.unwrap_or_default())
+            };
+            let ask = cut(&job.ask, w.saturating_sub(state.width() + 2));
+            body.push(Line::new().plain(&ask).beside(state, w));
+        }
+        if named < done {
+            let earlier = done - named;
+            let says = if named == 0 {
+                format!("{}, all done", crate::look::count(earlier, "job", "jobs"))
+            } else {
+                format!("and {} earlier, all done", crate::look::count(earlier, "job", "jobs"))
+            };
+            body.push(Line::new().grey(&says));
+        }
+    }
+    body
 }
 
 /// Puts the sheet over the screen, which goes far behind it.

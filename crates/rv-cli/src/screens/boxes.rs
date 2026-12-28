@@ -41,6 +41,9 @@ const QUIET_AFTER: Duration = Duration::from_secs(10 * 60);
 const PATIENCE: Duration = Duration::from_secs(180);
 /// How often the closing window looks whether the work is home.
 const LOOKS: Duration = Duration::from_millis(200);
+/// How long a count of what a box changed stands, so that a big project is
+/// not walked twice a second.
+const COUNT_STANDS: Duration = Duration::from_secs(5);
 
 const CLOSE: Key = Key::Letter('x');
 const CLOSE_ALL: Key = Key::Letter('X');
@@ -68,6 +71,8 @@ struct Open {
     project: PathBuf,
     started: Timestamp,
     now: Now,
+    /// The files it changed so far, when they could be counted.
+    files: Option<usize>,
     /// `None` for one that was left behind.
     at_work: Option<AtWork>,
 }
@@ -79,6 +84,8 @@ struct Looker {
     journals: HashMap<Host, Journal>,
     /// The newest line of each box.
     last: HashMap<String, Entry>,
+    /// The files each box changed so far, and when they were counted.
+    counted: HashMap<String, (Instant, Option<usize>)>,
 }
 
 impl Looker {
@@ -92,18 +99,21 @@ impl Looker {
                 project: one.record.copy.project.clone(),
                 started: one.record.started_at,
                 now: Now::Quiet(one.record.started_at),
+                files: self.count(one.id(), &one.record.copy),
                 at_work: Some(one),
             });
         }
         // Their locks go with `others`, so that a start may tidy them meanwhile.
         for run in &others.left {
             let Some(record) = run.record() else { continue };
+            let files = self.count(&run.id, &record.copy);
             all.push(Open {
                 id: run.id.clone(),
                 host: record.host,
                 project: record.copy.project,
                 started: record.started_at,
                 now: Now::Left,
+                files,
                 at_work: None,
             });
         }
@@ -117,6 +127,21 @@ impl Looker {
         }
         all.sort_by_key(|one| (one.now == Now::Left, one.started));
         Ok(all)
+    }
+
+    /// The files a box changed so far, as at its homecoming, without `.git`.
+    fn count(&mut self, id: &str, copy: &rv_box::ProjectCopy) -> Option<usize> {
+        if let Some((at, files)) =
+            self.counted.get(id).filter(|(at, _)| at.elapsed() < COUNT_STANDS)
+        {
+            let _ = at;
+            return *files;
+        }
+        let changes = rv_box::home::Homecoming::so_far(copy).ok();
+        let files =
+            changes.map(|all| all.iter().filter(|one| !one.path.starts_with(".git")).count());
+        self.counted.insert(id.to_owned(), (Instant::now(), files));
+        files
     }
 
     /// The new lines of the agents' logs, each to its box.
@@ -350,20 +375,59 @@ fn fate(one: &Open) -> Vec<String> {
                 |what| look::cut(&plain(what), 40),
             );
             vec![
-                format!("If you close it, {what} is cut off."),
-                "What it changed so far comes home, and rv undo takes it back.".to_owned(),
+                format!("{}{what}{}", grey("If you close it, "), grey(" is cut off.")),
+                grey(
+                    format!(
+                        "{} {}",
+                        comes_home(one.files, " so far"),
+                        takes_back(one.files, "", "")
+                    )
+                    .trim_end(),
+                ),
             ]
         }
         Now::Left => vec![
-            "rv could not bring its work home when it ended.".to_owned(),
-            "Closing brings it home now, and rv undo takes it back.".to_owned(),
+            grey("rv could not bring this home when it ended."),
+            grey(&match one.files {
+                Some(0) => "Closing tidies it away now.".to_owned(),
+                Some(files) => {
+                    format!("Closing brings its {} home now.", look::count(files, "file", "files"))
+                }
+                None => "Closing brings its work home now.".to_owned(),
+            }),
         ],
+        Now::Waits | Now::Quiet(_) if one.files == Some(0) => {
+            vec![grey("Nothing is running, and it changed nothing.")]
+        }
         Now::Waits | Now::Quiet(_) => vec![
-            "Nothing is running in it. What it changed comes home,".to_owned(),
-            "and rv undo takes it back.".to_owned(),
+            grey(&format!(
+                "Nothing is running. {},",
+                comes_home(one.files, "").trim_end_matches('.')
+            )),
+            grey(&takes_back(one.files, "", "and ")),
         ],
     };
-    lines.iter().map(|line| format!("  {}", grey(line))).collect()
+    lines.iter().map(|line| format!("  {line}")).collect()
+}
+
+/// `The 4 files it changed so far come home.`
+fn comes_home(files: Option<usize>, so_far: &str) -> String {
+    match files {
+        Some(0) => format!("It changed nothing{so_far}."),
+        Some(1) => format!("The 1 file it changed{so_far} comes home."),
+        Some(files) => format!("The {files} files it changed{so_far} come home."),
+        None => format!("What it changed{so_far} comes home."),
+    }
+}
+
+/// `rv undo there takes them back.`, when anything comes home.
+fn takes_back(files: Option<usize>, there: &str, before: &str) -> String {
+    let them = match files {
+        Some(0) => return String::new(),
+        Some(1) | None => "it",
+        Some(_) => "them",
+    };
+    format!("{before}rv undo{there} takes {them} back.")
 }
 
 fn is_working(one: &Open) -> bool {
@@ -384,9 +448,14 @@ fn close_one(chosen: &[Open], paths: &Paths) -> Result<()> {
             Mark::On,
             bold(&format!("{} in {place} {doing}.", agent(one.host)))
         ));
-        look::detail(
-            "Closing cuts that off. What it changed so far comes home, and rv undo there takes it back.",
-        );
+        let home = comes_home(one.files, " so far");
+        let back = takes_back(one.files, " there", "and ");
+        if back.is_empty() {
+            look::detail(&format!("Closing cuts that off. {home}"));
+        } else {
+            look::detail(&format!("Closing cuts that off. {},", home.trim_end_matches('.')));
+            look::detail(&back);
+        }
         look::blank();
         if !person::agrees(DEED, &Question::no("Close it anyway?"))? {
             look::detail(&format!("Nothing changed. {} is still working.", agent(one.host)));
@@ -439,6 +508,9 @@ enum Closed {
     Gone,
     /// It is still on its way home.
     Later,
+    /// Its folder went without a word: an rv from before this one runs it,
+    /// and its own window tells what came home.
+    Elsewhere,
 }
 
 /// Closes them side by side, a row each, and says what came home.
@@ -464,7 +536,7 @@ fn close_these(chosen: &[Open], paths: &Paths) -> Result<()> {
         let Some(one) = chosen.get(number) else { continue };
         let place = look::place(&one.project, paths.home());
         let lines = match closed {
-            Ok(closed) => said(one, &place, closed, paths, &mut ways),
+            Ok(closed) => said(one, &place, closed, &mut ways),
             Err(why) => {
                 let text = look::plainly(&why, paths.home());
                 failed.get_or_insert(why);
@@ -488,19 +560,14 @@ fn close_these(chosen: &[Open], paths: &Paths) -> Result<()> {
 }
 
 /// The lines for one box that was closed, and what the person may want next.
-fn said(
-    one: &Open,
-    place: &str,
-    closed: Closed,
-    paths: &Paths,
-    ways: &mut Vec<(String, String)>,
-) -> Vec<String> {
+fn said(one: &Open, place: &str, closed: Closed, ways: &mut Vec<(String, String)>) -> Vec<String> {
     let done = |note: &str| {
         format!("{} {}  {}", Mark::Done, bold(&format!("{place} is closed")), grey(note))
     };
     let away = match closed {
         Closed::Home(away) => *away,
         Closed::Gone => return vec![done("it had ended already")],
+        Closed::Elsewhere => return vec![done("its own window says what came home")],
         Closed::Later => {
             ways.push(("Hear when it is home".to_owned(), "rv".to_owned()));
             return vec![done("its work is still on the way home")];
@@ -528,7 +595,7 @@ fn said(
         format!("{} came home", landed_files(&landed))
     };
     let mut lines = vec![done(&note)];
-    lines.extend(held(&landed, paths));
+    lines.extend(held(&landed));
     if landed.kept.is_some() {
         let command = if chosen_here(&one.project) {
             "rv undo".to_owned()
@@ -545,9 +612,8 @@ fn chosen_here(project: &Path) -> bool {
 }
 
 /// `◐ .husky/pre-commit would run on this Mac at every commit, so it waits in rv held`
-fn held(landed: &Landed, paths: &Paths) -> Option<String> {
+fn held(landed: &Landed) -> Option<String> {
     let first = landed.held.first()?;
-    let _ = paths;
     let text = match landed.held.len() {
         1 if first.runs.is_some() => {
             let why = plain(&first.why).replace("this computer", THIS_COMPUTER);
@@ -590,7 +656,7 @@ fn close(one: &Open, paths: &Paths) -> Result<Closed> {
             gone_for = gone_for.saturating_add(1);
             if gone_for > 5 {
                 return Ok(Away::take(paths, &one.id)
-                    .map_or(Closed::Gone, |away| Closed::Home(Box::new(away))));
+                    .map_or(Closed::Elsewhere, |away| Closed::Home(Box::new(away))));
             }
         }
         std::thread::sleep(LOOKS);
@@ -614,14 +680,17 @@ pub(super) fn close_for_term(ids: &[String], paths: &Paths) -> (bool, String) {
             std::thread::spawn(move || close(&one, &paths))
         })
         .collect();
-    let (mut files, mut is_good, mut left) = (0, true, 0);
+    let (mut files, mut held, mut is_good) = (0, 0, true);
+    let (mut left, mut later, mut elsewhere) = (0, 0, 0);
     for worker in workers {
         match worker.join() {
             Ok(Ok(Closed::Home(away))) => match away.landed {
-                Ok(landed) => files += landed.files,
+                Ok(landed) => (files, held) = (files + landed.files, held + landed.held.len()),
                 Err(_) => left += 1,
             },
-            Ok(Ok(Closed::Gone | Closed::Later)) => {}
+            Ok(Ok(Closed::Gone)) => {}
+            Ok(Ok(Closed::Later)) => later += 1,
+            Ok(Ok(Closed::Elsewhere)) => elsewhere += 1,
             _ => is_good = false,
         }
     }
@@ -633,13 +702,30 @@ pub(super) fn close_for_term(ids: &[String], paths: &Paths) -> (bool, String) {
         0 => String::new(),
         files => format!(" · {} came home", look::count(files, "file", "files")),
     };
+    let held = match held {
+        0 => String::new(),
+        held => format!(" · {held} wait in rv held"),
+    };
     if !is_good {
         return (false, "A box did not close. rv box says which.".to_owned());
+    }
+    if later > 0 {
+        let says = match chosen.as_slice() {
+            [one] => format!(
+                "{} is still closing. rv says when it is home.",
+                look::place(&one.project, paths.home())
+            ),
+            _ => "A box is still closing. rv says when it is home.".to_owned(),
+        };
+        return (false, says);
+    }
+    if elsewhere > 0 && files == 0 {
+        return (true, format!("{what} · its own window says what came home"));
     }
     if left > 0 {
         return (false, format!("{what}, but work still waits. The next start brings it home."));
     }
-    (true, format!("{what}{came}"))
+    (true, format!("{what}{came}{held}"))
 }
 
 fn as_json(one: &Open) -> serde_json::Value {

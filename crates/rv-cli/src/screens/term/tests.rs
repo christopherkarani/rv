@@ -687,3 +687,39 @@ fn term_with_two() -> Term {
     term.picked.insert(super::state::View::Now, "stage".to_owned());
     term
 }
+
+#[test]
+fn a_box_with_many_jobs_still_says_what_closing_cuts_off() {
+    let mut term = term();
+    let stage = term.world.job("stage").unwrap().clone();
+    let pay = term.world.job("pay").unwrap().clone();
+    for number in 0..30 {
+        let mut one = pay.clone();
+        one.key = format!("pay {number}");
+        one.ask = format!("job number {number}");
+        one.open_box = stage.open_box.clone();
+        one.began = stage.began - jiff::SignedDuration::from_secs(60 * (number + 1));
+        term.world.jobs.push(one);
+    }
+    term.picked.insert(super::state::View::Now, "stage".to_owned());
+    press(&mut term, &[Key::Back]);
+    let drawn = still(&term.draw(80, 24), 80);
+    assert!(drawn.contains("is cut off"), "{drawn}");
+    assert!(drawn.contains("takes it back."), "{drawn}");
+    assert!(drawn.contains("earlier, all done"), "{drawn}");
+    // The newest that is done is named, the oldest is not.
+    assert!(drawn.contains("job number 0 "), "{drawn}");
+    assert!(!drawn.contains("job number 29 "), "{drawn}");
+}
+
+#[test]
+fn a_box_that_ended_meanwhile_is_not_closed() {
+    let mut term = term_with_two();
+    press(&mut term, &[Key::Back]);
+    for job in &mut term.world.jobs {
+        job.open_box = None;
+    }
+    let drawn = still(&term.draw(80, 24), 80);
+    assert!(drawn.contains("That box is closed already."), "{drawn}");
+    assert!(press(&mut term, &[Key::Enter]).is_none());
+}

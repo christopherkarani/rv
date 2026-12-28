@@ -334,6 +334,9 @@ impl Told<'_> {
             .extend(held(landed, self.home).map(|(what, place)| {
                 look::fact_line("Held", &format!("{what}  {}", grey(&place)))
             }));
+        if self.closed.is_some() {
+            lines.push(look::fact_line("Chat", &chat(self.host)));
+        }
         lines.extend(
             self.calls.of_box().map(|text| {
                 look::fact_line("Key", &format!("{text}  {}", grey("never in the box")))
@@ -452,6 +455,25 @@ fn held(landed: &Landed, home: &Path) -> Option<(String, String)> {
     };
     let place = landed.held_in.as_ref().map(|place| format!("in {}", look::place(place, home)));
     Some((what, place.unwrap_or_default()))
+}
+
+/// `kept · /resume in the next rv claude`: its chat stays in the agent's own
+/// home, which outlives the box. Only the agents whose manuals name the
+/// command get one.
+fn chat(host: Host) -> String {
+    let how = match host {
+        Host::Claude | Host::Pi => Some("/resume"),
+        Host::Opencode => Some("/sessions"),
+        _ => None,
+    };
+    match how {
+        Some(how) => format!(
+            "kept{}{}",
+            grey(&format!(" · {how} in the next ")),
+            look::typed(&command(host))
+        ),
+        None => "kept".to_owned(),
+    }
 }
 
 /// The same for a landing about which nobody was asked.
