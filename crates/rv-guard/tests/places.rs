@@ -820,6 +820,12 @@ fn a_script_that_runs_its_text_is_looked_at() {
             true,
         ),
         ("bare.py", "import subprocess, sys\nsubprocess.run(sys.argv[1].split())\n", true),
+        ("none.py", "import subprocess, sys\nsubprocess.run(sys.argv[1].split(None))\n", true),
+        (
+            "cut.js",
+            "const [c, ...a] = process.argv[2].split(/\\s+/)\nrequire('child_process').spawn(c, a)\n",
+            true,
+        ),
         ("run.js", "const {exec} = require('child_process'); exec(process.argv[2])\n", true),
         ("sync.ts", "import {execSync as x} from 'child_process'; x(process.argv[2])\n", true),
         ("run.rb", "system ARGV[0]\n", true),
