@@ -63,6 +63,18 @@ fn scene(name: &str) -> (Term, Vec<Key>) {
             if name.ends_with("page") { vec![Enter] } else { Vec::new() }
         }
         "moved" => vec![Right, Right, Down, Down],
+        "box-open" | "close" | "close-all" => {
+            // The pay job is over, and its box is still open.
+            let pay = term.world.jobs.iter_mut().find(|job| job.key == "pay").unwrap();
+            pay.open_box = Some("pay".to_owned());
+            let job = if name == "box-open" { "pay" } else { "stage" };
+            term.picked.insert(super::state::View::Now, job.to_owned());
+            match name {
+                "box-open" => Vec::new(),
+                "close" => vec![Key::Back],
+                _ => vec![Key::Back, Letter('a')],
+            }
+        }
         "one" | "one-done" => {
             term.world.jobs.retain(|job| !["old", "fast", "queue"].contains(&&*job.key));
             down(if name == "one" { 0 } else { 2 })
@@ -192,17 +204,17 @@ fn a_very_wide_window_looks_as_agreed() {
 
 #[test]
 fn a_wide_window_looks_as_agreed() {
-    compare("132x34", 132, 34, 52);
+    compare("132x34", 132, 34, 55);
 }
 
 #[test]
 fn a_usual_window_looks_as_agreed() {
-    compare("80x24", 80, 24, 52);
+    compare("80x24", 80, 24, 55);
 }
 
 #[test]
 fn a_narrow_window_looks_as_agreed() {
-    compare("46x34", 46, 34, 52);
+    compare("46x34", 46, 34, 55);
 }
 
 fn press(term: &mut Term, keys: &[Key]) -> Option<Deed> {
@@ -642,4 +654,36 @@ fn an_answer_does_not_take_the_steps_away() {
     };
     assert!(ends(&[]));
     assert!(!ends(&[Key::Up]));
+}
+
+#[test]
+fn only_the_newest_job_of_an_open_box_closes_it() {
+    let mut term = term();
+    let pay = term.world.jobs.iter_mut().find(|job| job.key == "pay").unwrap();
+    pay.open_box = Some("pay".to_owned());
+    // A job on the Mac has no box to close.
+    term.picked.insert(super::state::View::Now, "fast".to_owned());
+    assert!(press(&mut term, &[Key::Back]).is_none());
+    assert!(term.sheet.is_none());
+    // The open box asks first, and Enter closes only it.
+    term.picked.insert(super::state::View::Now, "pay".to_owned());
+    assert!(press(&mut term, &[Key::Back]).is_none());
+    assert!(matches!(&term.sheet, Some(Sheet::Close { boxes, .. }) if boxes == &["pay"]));
+    assert!(
+        matches!(press(&mut term, &[Key::Enter]), Some(Deed::Close(boxes)) if boxes == ["pay"])
+    );
+    // `a` only shows every open box; esc leaves them open.
+    let mut term = term_with_two();
+    press(&mut term, &[Key::Back, Key::Letter('a')]);
+    assert!(matches!(&term.sheet, Some(Sheet::Close { boxes, since: None }) if boxes.len() == 2));
+    assert!(press(&mut term, &[Key::Escape]).is_none());
+    assert!(term.sheet.is_none());
+}
+
+fn term_with_two() -> Term {
+    let mut term = term();
+    let pay = term.world.jobs.iter_mut().find(|job| job.key == "pay").unwrap();
+    pay.open_box = Some("pay".to_owned());
+    term.picked.insert(super::state::View::Now, "stage".to_owned());
+    term
 }

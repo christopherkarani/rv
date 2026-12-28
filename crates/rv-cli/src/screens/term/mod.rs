@@ -107,6 +107,8 @@ enum Heard {
     Undone(state::Toast),
     /// The browser of a box is open, or why it is not.
     Browser(state::Toast),
+    /// Boxes are closed, and what came home.
+    Closed(state::Toast),
 }
 
 struct Live<'a> {
@@ -139,6 +141,10 @@ impl Live<'_> {
                         self.reader.ask(Ask::Copies);
                     }
                     Heard::Browser(toast) => term.toast = Some(toast),
+                    Heard::Closed(toast) => {
+                        term.sheet = None;
+                        term.toast = Some(toast);
+                    }
                 }
                 is_due = true;
             }
@@ -158,6 +164,7 @@ impl Live<'_> {
                 Some(Deed::Start(host, project)) => return Some((host, project)),
                 Some(Deed::PutBack(copies)) => self.put_back(term, copies),
                 Some(Deed::Browser(id)) => self.open_browser(term, &id),
+                Some(Deed::Close(ids)) => self.close_boxes(&ids),
                 Some(Deed::Copy(text)) => copy(term, &text, &text),
                 Some(Deed::CopyAnswer(text)) => {
                     copy(term, &text, "the whole answer, as Markdown");
@@ -199,6 +206,24 @@ impl Live<'_> {
             let toast = undone(&copies, words, &paths);
             std::thread::sleep(LEAST.saturating_sub(begin.elapsed()));
             let _ = says.send(Heard::Undone(Toast { at: Instant::now(), ..toast }));
+        });
+    }
+
+    /// Closes boxes beside the screen, which shows the sheet until then.
+    fn close_boxes(&self, ids: &[String]) {
+        let (paths, says, ids) = (self.paths.clone(), self.says.clone(), ids.to_vec());
+        std::thread::spawn(move || {
+            let begin = Instant::now();
+            let (is_good, words) = super::boxes::close_for_term(&ids, &paths);
+            std::thread::sleep(LEAST.saturating_sub(begin.elapsed()));
+            let toast = Toast {
+                is_good,
+                is_plain: false,
+                says: words,
+                note: String::new(),
+                at: Instant::now(),
+            };
+            let _ = says.send(Heard::Closed(toast));
         });
     }
 

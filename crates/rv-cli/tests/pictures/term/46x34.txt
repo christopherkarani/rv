@@ -207,7 +207,7 @@
 
 
 
- ↑↓ move   ⏎ show steps   esc back
+ ↑↓ move   ⏎ show steps   ⌫ close box
 === working-page
  ◆ rv term   Now   Log
 ─────────────━━━──────────────────────────────
@@ -1127,7 +1127,6 @@
  ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
  │ clear the old jobs table                 │
  │   812 old jobs never ran. Should I keep  │
- │   them or drop them?                     │
  ╭─ Keys ───────────────────────────────────╮
  │ ↑↓    move                               │
  │ ⏎     one step closer: a job, its steps… │
@@ -1139,6 +1138,7 @@
  │ c     copy the safer command             │
  │ x     you have seen it                   │
  │ b     watch a box's browser              │
+ │ ⌫     close a box that is still open     │
  │ n     new job in a box                   │
  │ q     leave                              │
  ╰──────────────────────────────────────────╯
@@ -1818,3 +1818,108 @@
 
 
  ↑↓ move   ⏎ open   ←→ filter   ? keys
+=== box-open
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+ Done today ────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ──────────────── 14:19 ─╮
+ │ free some space, old builds can go       │
+ │ 12 GB is free again. I removed the old … │
+ ╰───────────────────────────── ✕ 1  ↶ 311 ─╯
+ ╭─ ✓ Claude ~/shop ──────────────── 12:55 ─╮
+ │ release 2.4 and stay with it until ever… │
+ │ 2.4 is out and every build is green. Th… │
+ ╰──────────────── 4 files  2 commits  ✕ 1 ─╯
+ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ why is the photo page slow?              │
+ │ It loads 14 MB of photos at once. Small… │
+ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ───── box open · 07:21 ─╮
+ │ add a checkout page with saved cards     │
+ │ The checkout page works and has 14 test… │
+ ╰──────────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+
+
+ ↑↓ move   ⏎ open   ⌫ close box   ? keys
+=== close
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │   812 old jobs never ran. Should I keep  │
+ │   them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╰─ 1 file ─────────────────────────────────╯
+ ╭─ ◐ Codex ~/api ────────────────── 10:02 ─╮
+ ╭─ Close OpenCode's box? ──────────────────╮
+ │ split the staging stack in …  is cut off │
+ │                                          │
+ │ What it is doing now is cut off. What it │
+ │ changed comes home, and rv undo takes it │
+ │ back.                                    │
+ ╰──────────────────────────────────────────╯
+ │ · Read 22 files                    17:58 │
+ │ · Wrote 3 files in staging         18:10 │
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+
+
+
+ ⏎ close it   a all open boxes   esc not now
+=== close-all
+ ◆ rv term   Now   Log
+─────────────━━━──────────────────────────────
+
+ ◐ Codex waits for you. Two working.
+
+ ╭─ ◐ Codex ~/api ──────────── waits 4 min ─╮
+ │ clear the old jobs table                 │
+ │   812 old jobs never ran. Should I keep  │
+ │   them or drop them?                     │
+ │ · Wrote migrations/0043_old_job…   18:21 │
+ ╭─ Close 2 boxes? ─────────────────────────╮
+ │ Claude ~/shop                            │
+ │ add a checkout page with sa…  done 07:21 │
+ │                                          │
+ │ OpenCode ~/infra                         │
+ │ split the staging stack in …  is cut off │
+ │                                          │
+ │ What they are doing now is cut off. What │
+ │ each changed comes home, and rv undo     │
+ │ takes it back.                           │
+ ╰──────────────────────────────────────────╯
+ │ ● Checking the plan, 5 times so…  13 min │
+ ╰─ 3 files ────────────────────────────────╯
+ ╭─ ● Claude ~/shop ─────────────── 55 min ─╮
+ │ make the checkout faster on phones       │
+ │ · Ran the tests 5 times, the la…   18:22 │
+ │ ✓ Committed “Load the card form…   18:31 │
+ │ ● Measuring the page, 6 times s…  15 min │
+ ╰─ 3 files  1 commit ──────────────────────╯
+
+
+
+
+ ⏎ close them   esc not now

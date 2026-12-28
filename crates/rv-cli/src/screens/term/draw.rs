@@ -75,6 +75,14 @@ impl Term {
                 .grey(" · ")
                 .blue(&format!("{} can come back", tally.much()));
         }
+        let open = self.world.open_boxes().len();
+        if open > 0 && !is_narrow {
+            let boxes = Line::new().grey(&format!("{} open · ", count(open, "box", "boxes")));
+            // First in the row, when there is room.
+            if line.width() + boxes.width() + says.width() + 2 <= w {
+                says = boxes.then(says);
+            }
+        }
         let rest = self.columns.saturating_sub(under.width());
         vec![line.beside(says, w + 1), under.frame(&"─".repeat(rest))]
     }

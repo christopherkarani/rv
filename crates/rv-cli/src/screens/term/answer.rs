@@ -194,6 +194,7 @@ fn keys(term: &Term, job: &Job) -> Vec<Bound> {
         keys.push(("c", "copy it".to_owned(), copies));
     }
     keys.extend(Term::undo_key(job, &job.backs(), false));
+    keys.extend(term.close_key(job));
     keys.extend(page::its_jobs(term, job));
     keys.push(("esc", "back".to_owned(), Act::Back));
     keys

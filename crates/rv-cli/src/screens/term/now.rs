@@ -202,6 +202,7 @@ fn keys(term: &Term) -> Vec<Bound> {
             let shows = Act::Do(Deed::Browser(open.clone()));
             keys.push(("b", "its browser".to_owned(), shows));
         }
+        keys.extend(term.close_key(job));
     }
     keys.push(("n", "new job".to_owned(), Act::New));
     keys.push(("⇥", "log".to_owned(), Act::Go(Tab::Log)));

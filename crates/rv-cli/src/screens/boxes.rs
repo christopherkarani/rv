@@ -598,6 +598,50 @@ fn close(one: &Open, paths: &Paths) -> Result<Closed> {
     Ok(Closed::Later)
 }
 
+/// For `rv term`: closes the boxes with these ids, side by side, and says in
+/// a few words what came home. Whether all went well.
+pub(super) fn close_for_term(ids: &[String], paths: &Paths) -> (bool, String) {
+    let mut looker = Looker::default();
+    let open = looker.all(paths).unwrap_or_default();
+    let chosen: Vec<Open> = open.into_iter().filter(|one| ids.contains(&one.id)).collect();
+    if chosen.is_empty() {
+        return (true, "That box is closed already.".to_owned());
+    }
+    let workers: Vec<_> = chosen
+        .iter()
+        .map(|one| {
+            let (one, paths) = (one.clone(), paths.clone());
+            std::thread::spawn(move || close(&one, &paths))
+        })
+        .collect();
+    let (mut files, mut is_good, mut left) = (0, true, 0);
+    for worker in workers {
+        match worker.join() {
+            Ok(Ok(Closed::Home(away))) => match away.landed {
+                Ok(landed) => files += landed.files,
+                Err(_) => left += 1,
+            },
+            Ok(Ok(Closed::Gone | Closed::Later)) => {}
+            _ => is_good = false,
+        }
+    }
+    let what = match chosen.as_slice() {
+        [one] => format!("{} is closed", look::place(&one.project, paths.home())),
+        all => format!("{} are closed", look::count(all.len(), "box", "boxes")),
+    };
+    let came = match files {
+        0 => String::new(),
+        files => format!(" · {} came home", look::count(files, "file", "files")),
+    };
+    if !is_good {
+        return (false, "A box did not close. rv box says which.".to_owned());
+    }
+    if left > 0 {
+        return (false, format!("{what}, but work still waits. The next start brings it home."));
+    }
+    (true, format!("{what}{came}"))
+}
+
 fn as_json(one: &Open) -> serde_json::Value {
     let (now, doing, since) = match &one.now {
         Now::Working(what) => ("working", what.clone(), None),

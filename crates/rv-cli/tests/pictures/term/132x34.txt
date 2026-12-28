@@ -1,5 +1,5 @@
 === open
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -34,7 +34,7 @@
  1 more ↓
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === doubt
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -69,7 +69,7 @@
  1 more ↓
  ↑↓←→ move   ⏎ open   u put back   x seen it   n new job   ⇥ log   ? keys
 === waiting
- ◆ rv term   Now   Log   Codex ~/api                                                  272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Codex ~/api                                     1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ◐ Codex ~/api ──────────────────────────────────────── on your Mac · waits 4 min ─╮ ╭─ You asked ───────────────────── 17:20 ─╮
@@ -104,7 +104,7 @@
 
  ⏎ its steps   c copy it   esc back
 === doubt-page
- ◆ rv term   Now   Log   Codex ~/api                                                  272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Codex ~/api                                     1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ◐ Codex ~/api ─────────────────────────── on your Mac · done 10:02, after 52 min ─╮ ╭─ You asked ───────────────────── 09:10 ─╮
@@ -139,7 +139,7 @@
 
  ⏎ its steps   c copy it   u put back   esc back
 === boxed
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -172,9 +172,9 @@
  ╰─────────────────────────── ✕ 1  ↶ 311 ─╯ ╰────────────── 4 files  2 commits  ✕ 1 ─╯ ╰──────────────────────────────────────────╯
 
  1 more ↓
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === box-page
- ◆ rv term   Now   Log   OpenCode ~/infra                                             272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   OpenCode ~/infra                                1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ● OpenCode ~/infra ─────────────────────────────────────────────────────────────────────────────────────── in a box · 49 min ─╮
@@ -207,9 +207,9 @@
  │                                                                                    │ │                                         │
  ╰────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────╯
 
- ↑↓ move   ⏎ show steps   esc back
+ ↑↓ move   ⏎ show steps   ⌫ close box   esc back
 === working-page
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ● Claude ~/shop ─────────────────────────────────────────────────────────────────────────────────────── on your Mac · 55 min ─╮
@@ -244,7 +244,7 @@
 
  ↑↓ move   ⏎ show steps   ←→ its jobs, 4 of 4   esc back
 === done-box
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -279,7 +279,7 @@
 
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === moved
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -314,7 +314,7 @@
 
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === one
- ◆ rv term   Now   Log                                                                185 ran · 3 stopped · 311 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 185 ran · 3 stopped · 311 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ✓ Nothing needs you. One agent is working.                                                     Since 08:40: 3 jobs done, 1 stopped
@@ -347,9 +347,9 @@
 
 
 
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === one-done
- ◆ rv term   Now   Log                                                                185 ran · 3 stopped · 311 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 185 ran · 3 stopped · 311 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ✓ Nothing needs you. One agent is working.                                                     Since 08:40: 3 jobs done, 1 stopped
@@ -384,7 +384,7 @@
 
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === many
- ◆ rv term   Now   Log                                                                265 ran · 3 stopped · 311 files can come back
+ ◆ rv term   Now   Log                                                 3 boxes open · 265 ran · 3 stopped · 311 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Five agents are working.                                                Since 08:40: 3 jobs done, 1 stopped
@@ -419,7 +419,7 @@
  1 more ↓
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === many-moved
- ◆ rv term   Now   Log                                                                265 ran · 3 stopped · 311 files can come back
+ ◆ rv term   Now   Log                                                 3 boxes open · 265 ran · 3 stopped · 311 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Five agents are working.                                                Since 08:40: 3 jobs done, 1 stopped
@@ -452,7 +452,7 @@
  ╰─────────────────────────── ✕ 1  ↶ 311 ─╯ ╰────────────── 4 files  2 commits  ✕ 1 ─╯ ╰──────────────────────────────────────────╯
 
  1 more ↓
- ↑↓←→ move   ⏎ open   b its browser   n new job   ⇥ log   ? keys
+ ↑↓←→ move   ⏎ open   b its browser   ⌫ close box   n new job   ⇥ log   ? keys
 === rough
  ◆ rv term   Now   Log                                                                 31 ran · 7 stopped · 132 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -664,7 +664,7 @@
  1 more ↓
  ↑↓ move   ⏎ open   u put back   ←→ filter   / find   ⇥ now   ? keys
 === job
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -699,7 +699,7 @@
 
  ↑↓ move   ⏎ show steps   ←→ its jobs, 2 of 4   esc its answer
 === job-open
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -734,7 +734,7 @@
 
  ↑↓ move   ⏎ close   ←→ its jobs, 2 of 4   esc its answer
 === job-step
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -769,7 +769,7 @@
 
  ↑↓ move   ←→ its jobs, 2 of 4   esc its answer
 === stop
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -804,7 +804,7 @@
 
  ↑↓ move   c copy safer   ←→ its jobs, 2 of 4   esc its answer
 === stop-open
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -839,7 +839,7 @@
 
  ↑↓ move   c copy safer   ←→ its jobs, 2 of 4   esc its answer
 === said
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -874,7 +874,7 @@
 
  ↑↓ move   ←→ its jobs, 2 of 4   esc its answer
 === command
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -909,7 +909,7 @@
 
  ↑↓ move   ←→ its jobs, 2 of 4   esc its answer
 === done
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  [All]  ✕ Stopped   ↶ Can come back
@@ -944,7 +944,7 @@
 
  ↑↓ move   ⏎ open   c copy safer   ←→ filter   / find   ⇥ now   ? keys
 === put-back-page
- ◆ rv term   Now   Log   Claude ~/blog                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/blog                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ↶ Claude ~/blog ─────────────────────────────────────────────────────────── in a box · done yesterday at 20:02, after 52 min ─╮
@@ -979,7 +979,7 @@
 
  ↑↓ move   u undo that   esc its answer
 === undo
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -1014,7 +1014,7 @@
 
  ⏎ put it back   esc leave it
 === undo-one
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   All   ✕ Stopped   ↶ Can come back
@@ -1049,7 +1049,7 @@
 
  ⏎ put it back   esc leave it
 === undo-undo
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   All   ✕ Stopped   ↶ Can come back
@@ -1084,7 +1084,7 @@
 
  ⏎ undo that   esc leave it
 === new
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -1119,7 +1119,7 @@
 
  ↑↓ move   ⏎ start   esc not now
 === keys
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
@@ -1127,18 +1127,18 @@
  ╭─ ◐ Codex ~/api ────────────────── on your Mac · waits 4 min ─╮ ╭─ ◐ Codex ~/api ───────────────────────── on your Mac · 10:02 ─╮
  │ clear the old jobs table                                     │ │ move the job queue to Postgres                                │
  │                                                              │ │                                                               │
- │   812 old jobs never ran. Should I keep them or drop them?   │ │   It says it is done, but its last tests failed.              │
- │   Answer in its own wind╭─ Keys ─────────────────────────────────────────────────────────────────────╮                         │
- │                         │ ↑↓    move                                                                 │                         │
- │ · Read 8 files          │ ⏎     one step closer: a job, its steps, a command                         │ failed            09:42 │
- │ · Asked the database 21 │ esc   one step back                                                        │                   09:59 │
- │ · Wrote migrations/0043_│ ⇥     Now and Log                                                          │es”                10:01 │
- ╰─ 1 file +14 ────────────│ u     put back what it removed, after a preview                            │an come back ────────────╯
- ╭─ ● OpenCode ~/infra ────│ ←→    the same agent's jobs, or a filter                                   │── on your Mac · 55 min ─╮
- │ split the staging stack │ /     find what you asked, a command or a file                             │                         │
- │                         │ c     copy the safer command                                               │                         │
- │ · Read 22 files         │ x     you have seen it                                                     │                   17:52 │
- │ · Wrote 3 files in stagi│ b     watch a box's browser                                                │                   18:00 │
+ │   812 old jobs never ran╭─ Keys ─────────────────────────────────────────────────────────────────────╮sts failed.              │
+ │   Answer in its own wind│ ↑↓    move                                                                 │                         │
+ │                         │ ⏎     one step closer: a job, its steps, a command                         │                         │
+ │ · Read 8 files          │ esc   one step back                                                        │ failed            09:42 │
+ │ · Asked the database 21 │ ⇥     Now and Log                                                          │                   09:59 │
+ │ · Wrote migrations/0043_│ u     put back what it removed, after a preview                            │es”                10:01 │
+ ╰─ 1 file +14 ────────────│ ←→    the same agent's jobs, or a filter                                   │an come back ────────────╯
+ ╭─ ● OpenCode ~/infra ────│ /     find what you asked, a command or a file                             │── on your Mac · 55 min ─╮
+ │ split the staging stack │ c     copy the safer command                                               │                         │
+ │                         │ x     you have seen it                                                     │                         │
+ │ · Read 22 files         │ b     watch a box's browser                                                │                   17:52 │
+ │ · Wrote 3 files in stagi│ ⌫     close a box that is still open                                       │                   18:00 │
  │ ● Checking the plan, 5 t│ n     new job in a box                                                     │ passed            18:22 │
  │                         │ q     leave                                                                │when it is need…   18:31 │
  │                         ╰────────────────────────────────────────────────────────────────────────────╯                  15 min │
@@ -1154,7 +1154,7 @@
 
  esc close
 === log
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  [All]  ✕ Stopped   ↶ Can come back
@@ -1189,7 +1189,7 @@
 
  ↑↓ move   ⏎ open   ←→ filter   / find   ⇥ now   ? keys
 === log-stop
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   All  [✕ Stopped]  ↶ Can come back
@@ -1224,7 +1224,7 @@
 
  ↑↓ move   ⏎ open   u put back   ←→ filter   / find   ⇥ now   ? keys
 === log-back
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   All   ✕ Stopped  [↶ Can come back]
@@ -1259,7 +1259,7 @@
 
  ↑↓ move   ⏎ open   u put back   ←→ filter   / find   ⇥ now   ? keys
 === log-end
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  [All]  ✕ Stopped   ↶ Can come back
@@ -1294,7 +1294,7 @@
 
  ↑↓ move   ⏎ open   c copy safer   ←→ filter   / find   ⇥ now   ? keys
 === find
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  / compose_                                                                                                                  2 jobs
@@ -1329,7 +1329,7 @@
 
  ↑↓ move   ⏎ open   esc clear
 === find-file
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  / cards.ts_                                                                                                                 2 jobs
@@ -1364,7 +1364,7 @@
 
  ↑↓ move   ⏎ open   esc clear
 === find-none
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  / zebra_                                                                                                                    0 jobs
@@ -1434,7 +1434,7 @@
 
  ↑↓←→ move   ⏎ open   u put back   n new job   ⇥ log   ? keys
 === answer
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮ ╭─ You asked ───────────────────── 07:24 ─╮
@@ -1469,7 +1469,7 @@
 
  ↑↓ read on   ⏎ its steps   c copy it   ←→ its jobs, 2 of 4   esc back
 === answer-on
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮ ╭─ You asked ───────────────────── 07:24 ─╮
@@ -1504,7 +1504,7 @@
 
  ↑↓ read on   ⏎ its steps   c copy it   ←→ its jobs, 2 of 4   esc back
 === answer-end
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮ ╭─ You asked ───────────────────── 07:24 ─╮
@@ -1539,7 +1539,7 @@
 
  ↑↓ read on   ⏎ its steps   c copy it   ←→ its jobs, 2 of 4   esc back
 === answer-steps
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮
@@ -1574,7 +1574,7 @@
 
  ↑↓ move   ⏎ show steps   ←→ its jobs, 2 of 4   esc its answer
 === answer-back
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────── on your Mac · done 12:55, after 5 h 31 min ─╮ ╭─ You asked ───────────────────── 07:24 ─╮
@@ -1609,7 +1609,7 @@
 
  ↑↓ read on   ⏎ its steps   c copy it   ←→ its jobs, 2 of 4   esc back
 === short
- ◆ rv term   Now   Log   Claude ~/shop                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ✓ Claude ~/shop ───────────────────────── on your Mac · done 07:21, after 46 min ─╮ ╭─ You asked ───────────────────── 06:35 ─╮
@@ -1644,7 +1644,7 @@
 
  ⏎ its steps   c copy it   ←→ its jobs, 1 of 4   esc back
 === question
- ◆ rv term   Now   Log   Claude ~/shop                                                273 ran · 4 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 273 ran · 4 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ◐ Claude ~/shop ───────────────────── on your Mac · ended 18:03, after 1 h 1 min ─╮ ╭─ Another Claude asked ────────── 17:02 ─╮
@@ -1679,7 +1679,7 @@
 
  ⏎ its steps   x seen it   c copy it   esc back
 === question-steps
- ◆ rv term   Now   Log   Claude ~/shop                                                273 ran · 4 stopped · 312 files can come back
+ ◆ rv term   Now   Log   Claude ~/shop                                   1 box open · 273 ran · 4 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ╭─ ◐ Claude ~/shop ───────────────────────────────────────────────────────────────── on your Mac · ended 18:03, after 1 h 1 min ─╮
@@ -1714,7 +1714,7 @@
 
  ↑↓ move   esc its answer
 === question-now
- ◆ rv term   Now   Log                                                                273 ran · 4 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 273 ran · 4 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 5 jobs done, 2 stopped
@@ -1749,7 +1749,7 @@
  1 more ↓
  ↑↓←→ move   ⏎ open   x seen it   n new job   ⇥ log   ? keys
 === question-seen
- ◆ rv term   Now   Log                                                                273 ran · 4 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 273 ran · 4 stopped · 312 files can come back
 ─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 5 jobs done, 2 stopped
@@ -1784,7 +1784,7 @@
  It moved to Done today.
  ↑↓←→ move   ⏎ open   n new job   ⇥ log   ? keys
 === log-answer
- ◆ rv term   Now   Log                                                                272 ran · 3 stopped · 312 files can come back
+ ◆ rv term   Now   Log                                                   1 box open · 272 ran · 3 stopped · 312 files can come back
 ───────────────────━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
  [All]  ✕ Stopped   ↶ Can come back
@@ -1818,3 +1818,108 @@
                                                                                         ╰─────────────────────────────────────────╯
 
  ↑↓ move   ⏎ open   ←→ filter   / find   ⇥ now   ? keys
+=== box-open
+ ◆ rv term   Now   Log                                                 2 boxes open · 272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
+
+ ╭─ ● OpenCode ~/infra ───────────────────── in a box · 49 min ─╮ ╭─ ● Claude ~/shop ────────────────────── on your Mac · 55 min ─╮
+ │ split the staging stack in two                               │ │ make the checkout faster on phones                            │
+ │                                                              │ │                                                               │
+ │ · Read 22 files                                        17:58 │ │ · Read 12 files                                         17:52 │
+ │ · Wrote 3 files in staging                             18:10 │ │ · Wrote the checkout, 3 files                           18:00 │
+ │ ● Checking the plan, 5 times so far                   13 min │ │ · Ran the tests 5 times, the last run passed            18:22 │
+ │                                                              │ │ ✓ Committed “Load the card form only when it is need…   18:31 │
+ │                                                              │ │ ● Measuring the page, 6 times so far                   15 min │
+ │                                                              │ │                                                               │
+ ╰─ 3 files +153 −139 · ◆ AWS key ────── your Mac is as it was ─╯ ╰─ 3 files +69 −64 · 1 commit ──────────────────────────────────╯
+
+ Done today ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ────────────── 14:19 ─╮ ╭─ ✓ Claude ~/shop ────────────── 12:55 ─╮ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ free some space, old builds can go     │ │ release 2.4 and stay with it until ev… │ │ why is the photo page slow?              │
+ │ 12 GB is free again. I removed the ol… │ │ 2.4 is out and every build is green. … │ │ It loads 14 MB of photos at once. Small… │
+ ╰─────────────────────────── ✕ 1  ↶ 311 ─╯ ╰────────────── 4 files  2 commits  ✕ 1 ─╯ ╰──────────────────────────────────────────╯
+ ╭─ ✓ Claude ~/shop ─── box open · 07:21 ─╮
+ │ add a checkout page with saved cards   │
+ │ The checkout page works and has 14 te… │
+ ╰────────────── 8 files  2 commits  ✕ 1 ─╯
+
+
+
+
+
+
+
+
+ ↑↓←→ move   ⏎ open   ⌫ close box   n new job   ⇥ log   ? keys
+=== close
+ ◆ rv term   Now   Log                                                 2 boxes open · 272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
+
+ ╭─ ◐ Codex ~/api ────────────────── on your Mac · waits 4 min ─╮ ╭─ ◐ Codex ~/api ───────────────────────── on your Mac · 10:02 ─╮
+ │ clear the old jobs table                                     │ │ move the job queue to Postgres                                │
+ │                                                              │ │                                                               │
+ │   812 old jobs never ran. Should I keep them or drop them?   │ │   It says it is done, but its last tests failed.              │
+ │   Answer in its own window.                                  │ │   Enter shows them, x puts it away.                           │
+ │                                                              │ │                                                               │
+ │ · Read 8 files                                         17:20 │ │ ◐ Ran the tests 7 times, the last run failed            09:42 │
+ │ · Asked the database 21 times                          17:32 │ │ ↶ Removed src/redis.ts                                  09:59 │
+ │ · Wrote migrations/0043_╭─ Close OpenCode's box? ────────────────────────────────────────────────────╮es”                10:01 │
+ ╰─ 1 file +14 ────────────│ split the staging stack in two                                  is cut off │an come back ────────────╯
+ ╭─ ● OpenCode ~/infra ────│                                                                            │── on your Mac · 55 min ─╮
+ │ split the staging stack │ What it is doing now is cut off. What it changed comes home, and rv undo   │                         │
+ │                         │ takes it back.                                                             │                         │
+ │ · Read 22 files         ╰────────────────────────────────────────────────────────────────────────────╯                   17:52 │
+ │ · Wrote 3 files in staging                             18:10 │ │ · Wrote the checkout, 3 files                           18:00 │
+ │ ● Checking the plan, 5 times so far                   13 min │ │ · Ran the tests 5 times, the last run passed            18:22 │
+ │                                                              │ │ ✓ Committed “Load the card form only when it is need…   18:31 │
+ │                                                              │ │ ● Measuring the page, 6 times so far                   15 min │
+ │                                                              │ │                                                               │
+ ╰─ 3 files +153 −139 · ◆ AWS key ────── your Mac is as it was ─╯ ╰─ 3 files +69 −64 · 1 commit ──────────────────────────────────╯
+
+ Done today ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ────────────── 14:19 ─╮ ╭─ ✓ Claude ~/shop ────────────── 12:55 ─╮ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ free some space, old builds can go     │ │ release 2.4 and stay with it until ev… │ │ why is the photo page slow?              │
+ │ 12 GB is free again. I removed the ol… │ │ 2.4 is out and every build is green. … │ │ It loads 14 MB of photos at once. Small… │
+ ╰─────────────────────────── ✕ 1  ↶ 311 ─╯ ╰────────────── 4 files  2 commits  ✕ 1 ─╯ ╰──────────────────────────────────────────╯
+
+
+ ⏎ close it   a all open boxes   esc not now
+=== close-all
+ ◆ rv term   Now   Log                                                 2 boxes open · 272 ran · 3 stopped · 312 files can come back
+─────────────━━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ◐ Codex waits for you. Two agents are working.                                                 Since 08:40: 4 jobs done, 1 stopped
+
+ ╭─ ◐ Codex ~/api ────────────────── on your Mac · waits 4 min ─╮ ╭─ ◐ Codex ~/api ───────────────────────── on your Mac · 10:02 ─╮
+ │ clear the old jobs table                                     │ │ move the job queue to Postgres                                │
+ │                                                              │ │                                                               │
+ │   812 old jobs never ran. Should I keep them or drop them?   │ │   It says it is done, but its last tests failed.              │
+ │   Answer in its own window.                                  │ │   Enter shows them, x puts it away.                           │
+ │                                                              │ │                                                               │
+ │ · Read 8 files          ╭─ Close 2 boxes? ───────────────────────────────────────────────────────────╮ failed            09:42 │
+ │ · Asked the database 21 │ Claude ~/shop                                                              │                   09:59 │
+ │ · Wrote migrations/0043_│ add a checkout page with saved cards                            done 07:21 │es”                10:01 │
+ ╰─ 1 file +14 ────────────│                                                                            │an come back ────────────╯
+ ╭─ ● OpenCode ~/infra ────│ OpenCode ~/infra                                                           │── on your Mac · 55 min ─╮
+ │ split the staging stack │ split the staging stack in two                                  is cut off │                         │
+ │                         │                                                                            │                         │
+ │ · Read 22 files         │ What they are doing now is cut off. What each changed comes home, and rv   │                   17:52 │
+ │ · Wrote 3 files in stagi│ undo takes it back.                                                        │                   18:00 │
+ │ ● Checking the plan, 5 t╰────────────────────────────────────────────────────────────────────────────╯ passed            18:22 │
+ │                                                              │ │ ✓ Committed “Load the card form only when it is need…   18:31 │
+ │                                                              │ │ ● Measuring the page, 6 times so far                   15 min │
+ │                                                              │ │                                                               │
+ ╰─ 3 files +153 −139 · ◆ AWS key ────── your Mac is as it was ─╯ ╰─ 3 files +69 −64 · 1 commit ──────────────────────────────────╯
+
+ Done today ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── 4 jobs
+ ╭─ ✓ Claude ~/shop ────────────── 14:19 ─╮ ╭─ ✓ Claude ~/shop ────────────── 12:55 ─╮ ╭─ ✓ Pi ~/blog ──────────────────── 11:21 ─╮
+ │ free some space, old builds can go     │ │ release 2.4 and stay with it until ev… │ │ why is the photo page slow?              │
+ │ 12 GB is free again. I removed the ol… │ │ 2.4 is out and every build is green. … │ │ It loads 14 MB of photos at once. Small… │
+ ╰─────────────────────────── ✕ 1  ↶ 311 ─╯ ╰────────────── 4 files  2 commits  ✕ 1 ─╯ ╰──────────────────────────────────────────╯
+
+
+ ⏎ close them   esc not now

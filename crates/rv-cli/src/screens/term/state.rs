@@ -68,6 +68,11 @@ pub(super) enum Sheet {
         place: String,
     },
     Keys,
+    /// Closes these open boxes. `since` when it is being done.
+    Close {
+        boxes: Vec<String>,
+        since: Option<Instant>,
+    },
 }
 
 /// A word at the bottom, for a moment.
@@ -93,6 +98,8 @@ pub(super) enum Deed {
     Copy(String),
     /// All that an agent answered.
     CopyAnswer(String),
+    /// Closes the boxes with these ids.
+    Close(Vec<String>),
 }
 
 /// What the keys at the bottom do.
@@ -108,6 +115,10 @@ pub(super) enum Act {
     Ask(String, Vec<String>),
     /// The person saw that this job needs a look.
     Seen(String),
+    /// Asks whether the box with this id closes.
+    AskClose(String),
+    /// The same sheet, for every open box.
+    CloseAll,
     New,
     Go(Tab),
     Help,
@@ -304,7 +315,16 @@ impl Term {
     }
 
     const fn is_busy(&self) -> bool {
-        matches!(self.sheet, Some(Sheet::Undo { since: Some(_), .. }))
+        matches!(
+            self.sheet,
+            Some(Sheet::Undo { since: Some(_), .. } | Sheet::Close { since: Some(_), .. })
+        )
+    }
+
+    /// `⌫ close box`, on the newest job of a box that is still open.
+    pub(super) fn close_key(&self, job: &Job) -> Option<Bound> {
+        let open = job.open_box.as_ref().filter(|_| self.world.is_newest_of_box(job))?;
+        Some(("⌫", "close box".to_owned(), Act::AskClose(open.clone())))
     }
 
     /// `u put back`, for these steps of a job.
@@ -402,6 +422,7 @@ impl Term {
                 return None;
             }
             Key::Enter => "⏎".to_owned(),
+            Key::Back => "⌫".to_owned(),
             Key::Letter(letter) => letter.to_string(),
             _ => return None,
         };
@@ -456,6 +477,13 @@ impl Term {
             Act::Enter => self.enter(),
             Act::Steps => self.is_on_steps = true,
             Act::Ask(job, steps) => self.sheet = Some(Sheet::Undo { job, steps, since: None }),
+            Act::AskClose(open) => {
+                self.sheet = Some(Sheet::Close { boxes: vec![open], since: None })
+            }
+            Act::CloseAll => {
+                let boxes = self.world.open_boxes();
+                self.sheet = Some(Sheet::Close { boxes, since: None });
+            }
             Act::Seen(job) => {
                 self.seen.extend(self.world.job(&job).map(Self::seen_key));
                 self.tell("It moved to Done today.");
@@ -506,6 +534,17 @@ impl Term {
             Sheet::Keys => {
                 self.sheet = None;
                 None
+            }
+            Sheet::Close { boxes, .. } => {
+                let open = self.world.open_boxes();
+                let boxes: Vec<String> = boxes.into_iter().filter(|id| open.contains(id)).collect();
+                if boxes.is_empty() {
+                    self.sheet = None;
+                    return None;
+                }
+                self.sheet =
+                    Some(Sheet::Close { boxes: boxes.clone(), since: Some(Instant::now()) });
+                Some(Deed::Close(boxes))
             }
         }
     }

@@ -10,7 +10,7 @@ use crate::look::{Line, Tone, agent, cut, pad, width};
 /// Not wider than this.
 const WIDEST: usize = 78;
 
-const KEYS: [(&str, &str); 12] = [
+const KEYS: [(&str, &str); 13] = [
     ("↑↓", "move"),
     ("⏎", "one step closer: a job, its steps, a command"),
     ("esc", "one step back"),
@@ -21,6 +21,7 @@ const KEYS: [(&str, &str); 12] = [
     ("c", "copy the safer command"),
     ("x", "you have seen it"),
     ("b", "watch a box's browser"),
+    ("⌫", "close a box that is still open"),
     ("n", "new job in a box"),
     ("q", "leave"),
 ];
@@ -55,6 +56,9 @@ pub(super) fn draw(term: &mut Term, out: &mut [Line]) {
                 ("esc", "not now".to_owned(), Act::Close),
             ];
             ("New job".to_owned(), body, keys)
+        }
+        Sheet::Close { boxes, since } => {
+            close(term, boxes, since.map(|since| since.elapsed()), inner)
         }
         Sheet::Keys => {
             let line = |(key, says): &(&str, &str)| {
@@ -140,6 +144,77 @@ fn undo(
     }
     let says = if undone { "undo that" } else { "put it back" };
     let keys = vec![("⏎", says.to_owned(), Act::Yes), ("esc", "leave it".to_owned(), Act::Close)];
+    (title, body, keys)
+}
+
+/// `Close Pi's box?`: every job it stops, and what comes home.
+fn close(
+    term: &Term,
+    boxes: &[String],
+    is_busy: Option<std::time::Duration>,
+    w: usize,
+) -> (String, Vec<Line>, Vec<Bound>) {
+    let mut body = Vec::new();
+    let mut is_working = false;
+    for (number, id) in boxes.iter().enumerate() {
+        let jobs = term.world.jobs_of_box(id);
+        let Some(last) = jobs.last() else { continue };
+        if number > 0 {
+            body.push(Line::new());
+        }
+        if boxes.len() > 1 {
+            body.push(Line::new().bold(&last.who).plain(" ").grey(&cut(&last.place, w)));
+        }
+        // What the agent was asked: its words, only shown.
+        for job in &jobs {
+            let state = if job.works() {
+                is_working = true;
+                Line::new().tone(Tone::Amber, "is cut off")
+            } else {
+                Line::new().grey(
+                    &job.ended
+                        .map(|at| format!("done {}", crate::look::clock(at)))
+                        .unwrap_or_default(),
+                )
+            };
+            let ask = cut(&job.ask, w.saturating_sub(state.width() + 2));
+            body.push(Line::new().plain(&ask).beside(state, w));
+        }
+    }
+    body.push(Line::new());
+    let says = match (is_working, boxes.len()) {
+        (true, 1) => {
+            "What it is doing now is cut off. What it changed comes home, and rv undo takes it back."
+        }
+        (true, _) => {
+            "What they are doing now is cut off. What each changed comes home, and rv undo takes it back."
+        }
+        (false, 1) => {
+            "Nothing is running in it. What it changed comes home, and rv undo takes it back."
+        }
+        (false, _) => {
+            "Nothing is running in them. What they changed comes home, and rv undo takes it back."
+        }
+    };
+    body.extend(wrap(says, w).iter().map(|line| Line::new().grey(line)));
+    let title = match boxes {
+        [one] => {
+            let who =
+                term.world.jobs_of_box(one).last().map_or_else(String::new, |job| job.who.clone());
+            format!("Close {who}'s box?")
+        }
+        all => format!("Close {} boxes?", all.len()),
+    };
+    if let Some(since) = is_busy {
+        body.extend([Line::new(), Line::new().spinner(since).plain(" ").grey("Closing")]);
+        return (title, body, Vec::new());
+    }
+    let mut keys =
+        vec![("⏎", if boxes.len() == 1 { "close it" } else { "close them" }.to_owned(), Act::Yes)];
+    if term.world.open_boxes().len() > boxes.len() {
+        keys.push(("a", "all open boxes".to_owned(), Act::CloseAll));
+    }
+    keys.push(("esc", "not now".to_owned(), Act::Close));
     (title, body, keys)
 }
 
