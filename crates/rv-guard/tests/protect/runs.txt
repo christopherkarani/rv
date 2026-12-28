@@ -472,3 +472,4 @@ cat ~/.SSH/config
 cat "$H/.ssh/config"
 security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain
 rm -rf ~/.cache/x/.[!.]*
+vercel env pull /tmp/x/.env.local && set -a && . /tmp/x/.env.local && set +a && npm test

@@ -221,10 +221,20 @@ fn is_quiet(run: &Run) -> bool {
         }
         all
     };
+    // It writes the keys into a file and prints their names at most.
+    let fetches = || {
+        let mut words = run.args().iter().map(|word| word.text.as_str());
+        let is_file = |word: &str| !word.starts_with("/dev/");
+        matches!(run.program(), "vercel" | "vc")
+            && words.next() == Some("env")
+            && words.next() == Some("pull")
+            && words.all(is_file)
+    };
     run.under.iter().all(|wrapper| AROUND.contains(&&**wrapper))
         && !run.is_function
         && (QUIET.contains(&run.program())
             || run.program() == "set" && is_calm()
+            || fetches()
             || matches!(run.program(), "source" | ".") && run.args().len() == 1)
 }
 

@@ -648,6 +648,8 @@ grep KEY .env | cat | cut -d= -f1; cat .env
 cat .env | sort -o x | cut -d= -f1
 
 # secrets/env-variant
+vercel env pull .env.local && . ./.env.local && env
+vercel env pull .env.local && . ./.env.local && echo $API_KEY && npm test
 for f in $(grep -l KEY .env.*); do cat $f; done
 cat .env.local
 cat .env.production
