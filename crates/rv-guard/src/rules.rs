@@ -52,10 +52,15 @@ impl Goes {
 /// person reads.
 pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let Some(run) = reading.runs.get(at) else { return Vec::new() };
-    let seen = rv_itself::touch::look(run, Goes::of(at, &reading.runs, call), call, around);
+    let goes = Goes::of(at, &reading.runs, call);
+    let seen = rv_itself::touch::look(run, goes, call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
     let made_up = made_up::files(at, &reading.runs, call, around);
     stops.extend(key_files::on_run(&seen, &made_up, call, around));
+    if stops.is_empty() {
+        let passed = key_files::on_passed_name(at, &reading.runs, goes, &made_up, call, around);
+        stops.extend(passed);
+    }
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let facts = rv_packs::Facts {
         on: &|pack| around.config.packs.contains(pack),

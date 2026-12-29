@@ -12,16 +12,18 @@ mod dotenv;
 mod left_out;
 mod names;
 mod own;
+mod passed_on;
 
 use std::path::{Path, PathBuf};
 
 use rv_core::paths::COMMAND_NAME;
-use rv_core::{Stop, ToolCall};
+use rv_core::{CallKind, Stop, ToolCall};
 use rv_shell::Run;
 
+use crate::rules::Goes;
 use crate::rules::folders::is_in_a_cache;
 use crate::rules::rv_itself::spots::Name;
-use crate::rules::rv_itself::touch::{How, Look};
+use crate::rules::rv_itself::touch::{How, Look, Touch, look};
 use crate::rules::rv_itself::words;
 use crate::{Around, places, rules};
 use names::Kind;
@@ -77,6 +79,33 @@ pub(crate) fn on_run(
     }
     found.truncate(1);
     found
+}
+
+/// `cat $(ls .env)`: a command that opens a `.env` file whose name another one
+/// gave it.
+#[must_use]
+pub(crate) fn on_passed_name(
+    at: usize,
+    runs: &[Run],
+    goes: Goes,
+    made_up: &[PathBuf],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
+    let CallKind::Shell(text) = &call.kind else { return Vec::new() };
+    let Some((run, names)) = passed_on::to(at, runs, text) else { return Vec::new() };
+    let mut seen = look(&run, goes, call, around);
+    for Look { touches, .. } in &mut seen {
+        // `curl -d @.env` opens a part of its word.
+        let is_passed = |touch: &Touch| names.iter().any(|name| name.ends_with(&touch.text));
+        touches.retain(|touch| touch.how.opens() && is_passed(touch));
+    }
+    let mut stops = on_run(&seen, made_up, call, around);
+    // The keyring and the like are judged with the command itself.
+    stops.retain(|stop| {
+        stop.rule.as_ref().is_some_and(|rule| rule.as_str().starts_with("secrets/env"))
+    });
+    stops
 }
 
 /// A read by the agent's own file tool.

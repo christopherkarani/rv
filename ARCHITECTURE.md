@@ -248,6 +248,9 @@ A command that would show a key stops. Five uses of `.env` show none and run:
 - `echo A=1 > /tmp/t/.env && cat /tmp/t/.env` (`rules/made_up.rs`), a file that
   the same command made up.
 
+A name that one command prints and another opens counts as typed:
+`cat $(ls .env)` (`rules/key_files/passed_on.rs`).
+
 ### Packs
 
 Git, disks and what ends everything on the computer (`kill -9 -1`,

@@ -1533,3 +1533,81 @@ set -a; . ./.env; set +a; psql "$DATABASE_URL" -At -c 'select count(*) from user
 source .env && psql -d "$DATABASE_URL" -c "select 1"
 %%
 source .env && psql ${DATABASE_URL} -c "\\d"
+%%
+ls .env
+%%
+ls -la .env*
+%%
+realpath .env
+%%
+f=$(realpath .env); echo "$f"
+%%
+f=$(ls .env); test -f "$f" && echo yes
+%%
+if [ -n "$(git ls-files .env)" ]; then echo tracked; fi
+%%
+for f in $(ls .env*); do echo "$f"; done
+%%
+ls .env | xargs ls -la
+%%
+ls .env | xargs -n1 basename
+%%
+find . -name .env | xargs dirname
+%%
+cat $(ls .env.example)
+%%
+cat "$(realpath .env.example)"
+%%
+ls .env.example | xargs cat
+%%
+find . -name '.env.example' | xargs cat
+%%
+ls .env* | grep example | xargs cat
+%%
+ls .env* | grep -v '\.env$' | xargs cat
+%%
+cat $(dirname $(realpath .env))/package.json
+%%
+cd "$(dirname "$(realpath .env)")" && cat package.json
+%%
+ls .env | wc -l | xargs echo
+%%
+n=$(ls .env | wc -l); cat $n.txt
+%%
+f=$(ls .env); g=$(ls README.md); cat $g
+%%
+f=$(ls .env); f=$(ls README.md); cat $f
+%%
+ls .env; cat $(ls README.md)
+%%
+find . -name '*.ts' ! -name .env | xargs cat
+%%
+wc -l $(ls .env)
+%%
+grep -c = $(ls .env)
+%%
+git rm --cached $(git ls-files .env)
+%%
+git check-ignore $(ls .env)
+%%
+stat $(ls .env)
+%%
+docker run --env-file "$(realpath .env)" app
+%%
+node --env-file="$(realpath .env)" server.js
+%%
+vercel env pull
+%%
+vercel env pull .env.local
+%%
+echo .env | tee -a .gitignore | xargs echo
+%%
+echo .env >> .gitignore; cat .gitignore
+%%
+find . -name '.env*' | xargs ls -l
+%%
+find . -name .env -o -name '*.md' | head -5
+%%
+ls .env; ls src | xargs cat
+%%
+find . -name .env | sort; find src -name '*.ts' | xargs cat
