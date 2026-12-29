@@ -266,7 +266,7 @@ fn trusted(
     more: Vec<CertificateDer<'static>>,
     own: &str,
 ) -> std::result::Result<(Arc<rustls::ClientConfig>, String), Failure> {
-    let mut trusted = trust::by_this_computer();
+    let mut trusted = trust::by_this_computer()?;
     trusted.extend(more);
     let mut roots = rustls::RootCertStore::empty();
     trusted.retain(|certificate| roots.add(certificate.clone()).is_ok());
