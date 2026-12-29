@@ -35,16 +35,22 @@ pub(crate) fn by_this_computer() -> Result<Certificates, &'static str> {
 /// before Apple's.
 ///
 /// macOS gives up after about five seconds when many programs ask at once. rv
-/// then asks again. It never goes on with what it got: a list that is missing
-/// may be the one in which the person distrusts a certificate.
+/// then asks again. It never goes on without one of the lists: that may be the
+/// one in which the person distrusts a certificate. When it is only a single
+/// certificate that macOS says nothing about, that one is not trusted.
 #[cfg(target_os = "macos")]
 pub(crate) fn by_this_computer() -> Result<Certificates, &'static str> {
     patiently(Duration::from_secs(30), apart(std::process::id()), settings_of_this_mac)
-        .map_err(|_| "macOS is too busy to say which certificates it trusts. Try again in a moment")
+        .or_else(|but_for_some| but_for_some.filter(|rest| !rest.is_empty()).ok_or(()))
+        .map_err(
+            |()| "macOS is too busy to say which certificates it trusts. Try again in a moment",
+        )
 }
 
+/// The error holds what is trusted without the certificates that macOS said
+/// nothing about, or nothing when a whole list is missing.
 #[cfg(target_os = "macos")]
-fn settings_of_this_mac() -> security_framework::base::Result<Certificates> {
+fn settings_of_this_mac() -> Result<Certificates, Option<Certificates>> {
     use std::collections::HashMap;
 
     use security_framework::trust_settings::{Domain, TrustSettings, TrustSettingsForCertificate};
@@ -53,10 +59,11 @@ fn settings_of_this_mac() -> security_framework::base::Result<Certificates> {
     const NOTHING_FOR_IT: i32 = -25300;
 
     let mut all: HashMap<Vec<u8>, bool> = HashMap::new();
+    let mut complete = true;
     for domain in [Domain::User, Domain::Admin, Domain::System] {
         let settings = TrustSettings::new(domain);
         // No settings at all are an empty list, not an error.
-        for certificate in settings.iter()? {
+        for certificate in settings.iter().map_err(|_| None)? {
             // No setting at all means that it is trusted.
             let trusted = match settings.tls_trust_settings_for_certificate(&certificate) {
                 Ok(None) => true,
@@ -65,13 +72,17 @@ fn settings_of_this_mac() -> security_framework::base::Result<Certificates> {
                     TrustSettingsForCertificate::TrustRoot
                         | TrustSettingsForCertificate::TrustAsRoot
                 ),
-                Err(why) if why.code() == NOTHING_FOR_IT => false,
-                Err(why) => return Err(why),
+                Err(why) => {
+                    complete &= why.code() == NOTHING_FOR_IT;
+                    false
+                }
             };
             all.entry(certificate.to_der()).or_insert(trusted);
         }
     }
-    Ok(all.into_iter().filter(|(_, trusted)| *trusted).map(|(der, _)| der.into()).collect())
+    let trusted = all.into_iter().filter(|(_, trusted)| *trusted).map(|(der, _)| der.into());
+    let trusted = trusted.collect();
+    if complete { Ok(trusted) } else { Err(Some(trusted)) }
 }
 
 /// Asks until there is an answer or `limit` has passed, and a little later
