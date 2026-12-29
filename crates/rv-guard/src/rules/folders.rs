@@ -303,7 +303,18 @@ impl Here<'_> {
         };
         let home = &self.around.home;
         is_one(&landing.named, home) && is_one(&landing.real, &places::real(home))
-            || is_built(landing, home)
+            || is_built(landing, home) && !self.is_filled(landing)
+    }
+
+    /// `mv ~/work/shop/src ~/work/shop/target/`: then not all in there was
+    /// built.
+    fn is_filled(&self, landing: &Landing) -> bool {
+        self.before.iter().any(|run| {
+            touches(run).iter().filter(|touch| touch.act == Act::Write).any(|touch| {
+                let places = landings(touch, run, self.call, self.around).unwrap_or_default();
+                places.iter().any(|it| it.named.starts_with(&landing.named))
+            })
+        })
     }
 
     /// Whether a place is in the project or a temporary folder, by its name

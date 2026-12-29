@@ -1635,3 +1635,23 @@ gh pr merge 12 --squash && echo merged && git push origin --delete fix/release-n
 source .env && echo "asking DATABASE_URL" && psql "$DATABASE_URL" -c "select 1"
 %%
 source .env && /opt/homebrew/bin/psql "$DATABASE_URL" -c "select 1"
+%%
+gh pr merge feat/a --squash && git push origin --delete feat/a
+%%
+gh pr merge 12 --squash -t "Ship it" && git checkout main && git pull --ff-only && git push origin --delete feat/a
+%%
+find . -name .env -prune -o -type f -print | xargs grep -n foo
+%%
+find . \( -name node_modules -o -name .env \) -prune -o -name '*.ts' -print | xargs cat
+%%
+cat $(find . -name .env -prune -o -name '*.md' -print)
+%%
+find . -path ./.env -prune -o -name '*.md' -print | xargs cat
+%%
+cat $(ls -I .env)
+%%
+for f in $(ls .env*); do echo "$f"; wc -l < "$f"; done
+%%
+cat $(ls .env.sample .env.example)
+%%
+ls .env* | grep -v '^\.env' | xargs cat

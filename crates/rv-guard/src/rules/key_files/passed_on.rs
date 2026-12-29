@@ -9,8 +9,12 @@ use std::path::Path;
 use rv_core::ToolCall;
 use rv_shell::{Joint, Run, Word};
 
+use super::names::variant;
 use crate::rules::rv_itself::words::base;
-use crate::{Around, places};
+use crate::{Around, args, places};
+
+/// How the reader writes a `$(…)` whose text it doesn't know.
+const INSIDE: &str = "$(…)";
 
 /// A name that a command prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +50,8 @@ pub(in crate::rules) fn to(at: usize, runs: &[Run], text: &str) -> Option<(Run, 
         let goes_on = runs.get(index + 1).is_some_and(is_after_pipe);
         last = Some(shell.step(run, goes_on));
     }
-    last.filter(|(_, names)| !names.is_empty())
+    // `wc -l < "$f"` shows a number.
+    last.filter(|(run, names)| !names.is_empty() && run.program() != "wc")
 }
 
 /// `ls .env*` gives the files that are there, and each is opened by its name.
@@ -108,7 +113,10 @@ impl Shell<'_> {
             word.exact = !word.text.contains(['$', '…', '`']);
             word.source.clone_from(&word.text);
             names.push(word.text.clone());
-            used.push(name);
+            // `$f` can be used again, and `$(…)` is there once.
+            if mark == INSIDE {
+                used.push(name);
+            }
         }
         if !names.is_empty() {
             // It is as if xargs had not been there.
@@ -140,10 +148,10 @@ impl Shell<'_> {
         inside: &[Name],
         piped: &[Name],
     ) -> Option<(String, Name)> {
-        let first = |names: &[Name]| names.first().cloned();
-        if word.text.contains("$(…)") {
-            let name = inside.iter().find(|name| word.source.contains(&name.source))?;
-            return Some(("$(…)".to_owned(), name.clone()));
+        let first = |names: &[Name]| pick(names.iter());
+        if word.text.contains(INSIDE) {
+            let names = inside.iter().filter(|name| word.source.contains(&name.source));
+            return Some((INSIDE.to_owned(), pick(names)?));
         }
         // `$…` is any name, and `./…` one that find has found.
         if by_xargs(run) && word.text.contains('…') {
@@ -159,10 +167,22 @@ impl Shell<'_> {
         let by_read = self.read.iter().rev().find(|(name, _)| name == variable);
         let name = by_read.and_then(|(_, names)| first(names)).or_else(|| {
             let from = given(variable, self.text)?;
-            self.kept.iter().chain(inside).find(|name| from.contains(&name.source)).cloned()
+            pick(self.kept.iter().chain(inside).filter(|name| from.contains(&name.source)))
         })?;
         Some((format!("${variable}"), name))
     }
+}
+
+/// The name that counts when there are several: one of a file with keys, and
+/// otherwise the first.
+fn pick<'n>(names: impl Iterator<Item = &'n Name>) -> Option<Name> {
+    let mut names = names.peekable();
+    let first = names.peek().copied();
+    let holds_keys = |name: &&Name| {
+        let file = base(&name.text);
+        file == ".env" || file.ends_with('*') || variant(file)
+    };
+    names.find(holds_keys).or(first).cloned()
 }
 
 fn by_xargs(run: &Run) -> bool {
@@ -210,7 +230,8 @@ fn printed(run: &Run) -> Vec<Name> {
     let args = run.args();
     let is_option = |word: &Word| word.text.starts_with('-');
     let words: Vec<&Word> = match run.program() {
-        "ls" | "realpath" | "grealpath" | "readlink" | "greadlink" | "echo" => {
+        "ls" => args::split(args, &["I", "ignore", "hide"]).plain,
+        "realpath" | "grealpath" | "readlink" | "greadlink" | "echo" => {
             args.iter().filter(|word| !is_option(word)).collect()
         }
         "git" if args.iter().any(|word| word.text == "ls-files") => {
@@ -229,13 +250,14 @@ fn printed(run: &Run) -> Vec<Name> {
     names.map(|word| Name { text: word.text.clone(), source: word.source.clone() }).collect()
 }
 
-/// `-name '.env*'`, and not `! -name .env`.
+/// `-name '.env*'`, and not `! -name .env` or `-name .env -prune`.
 fn named_by_find(args: &[Word]) -> Vec<&Word> {
     let mut found = Vec::new();
     for (at, pair) in args.windows(2).enumerate() {
         let [test, value] = pair else { continue };
         let before = at.checked_sub(1).and_then(|at| args.get(at));
-        let is_not = before.is_some_and(|word| matches!(word.text.as_str(), "!" | "-not"));
+        let is_not = before.is_some_and(|word| matches!(word.text.as_str(), "!" | "-not"))
+            || args.iter().skip(at).any(|word| word.text == "-prune");
         if matches!(test.text.as_str(), "-name" | "-iname" | "-path" | "-wholename") && !is_not {
             found.push(value);
         }
@@ -256,7 +278,7 @@ fn passes(run: &Run) -> bool {
                         && word.text.contains('v')
             });
             let is_about_samples = ["example", "sample", "template"].iter().any(|it| has(it));
-            leaves_out == is_about_samples
+            if leaves_out { is_about_samples || !has("env") } else { !is_about_samples }
         }
         _ => false,
     }

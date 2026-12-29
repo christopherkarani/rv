@@ -963,6 +963,8 @@ fn a_part_of_another_project_may_be_set_aside() {
         "rm -rf ~/work/other/build",
         "rm -rf ~/work/other/old",
         "rm -rf ~/work/other/.build ~/work/other/old",
+        "mv ~/work/other/old ~/work/other/.build/ && rm -rf ~/work/other/.build",
+        "cp -r ~/work/other/old ~/work/other/.build/; rm -rf ~/work/other/.build",
         "rm -rf ~/work/other/.build/../old",
         "rm -rf ~/work/other/target/",
         "rm -rf ~/work/plain/.build",

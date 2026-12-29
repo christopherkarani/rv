@@ -47,7 +47,7 @@ pub(super) fn is_spared(
         return if rule == "git/delete-branch" {
             goes_without_loss(at, runs, &folder)
         } else {
-            was_just_merged(run, before) && !has_place(run)
+            was_just_merged(run, before) && !has_place(run) && !names_a_place(call)
         };
     }
     let after = runs.get(at + 1..).unwrap_or(&[]);
@@ -119,11 +119,19 @@ fn goes_without_loss(at: usize, runs: &[Run], folder: &Path) -> bool {
     refs::are_kept(folder, &gone)
 }
 
+/// `export GH_REPO=ann/shop`: `gh` works on another repository.
+fn names_a_place(call: &ToolCall) -> bool {
+    let CallKind::Shell(text) = &call.kind else { return true };
+    text.contains("GH_REPO") || text.contains("GH_HOST")
+}
+
 /// `gh pr merge 12 --merge && git push origin --delete feat/a`
 fn was_just_merged(run: &Run, before: &[Run]) -> bool {
     let Some((_, words)) = git(run) else { return false };
     let args = args::split(words, &[]);
-    let [_, branch] = args.plain.as_slice() else { return false };
+    let [remote, branch] = args.plain.as_slice() else { return false };
+    // Only a remote with a name is the one that `gh` works on.
+    let is_remote = remote.exact && !remote.text.contains(['/', ':', '.']);
     let is_plain =
         args.options.iter().all(|(name, _)| ["d", "delete", "q", "quiet"].contains(name));
     let is_feature = branch.exact && is_feature_branch(&branch.text);
@@ -133,6 +141,7 @@ fn was_just_merged(run: &Run, before: &[Run]) -> bool {
         // can name another repository.
         run.program() == "gh"
             && run.assigns.is_empty()
+            && merges(run, &branch.text)
             && words.starts_with(&["pr", "merge"])
             && !words.iter().any(|word| {
                 word.contains("auto")
@@ -161,11 +170,32 @@ fn was_just_merged(run: &Run, before: &[Run]) -> bool {
                 .chain([run])
                 .all(|run| run.joint == Joint::And && Some(run.depth) == depth)
     });
-    is_plain && is_feature && is_next
+    is_plain && is_remote && is_feature && is_next
 }
 
-/// Whether a branch is made for one change. `production` and `release/2.0` stay
-/// after a merge.
+/// Whether `gh pr merge` can be about this branch: `gh pr merge feat/b` is
+/// not about `feat/a`. A number may be about any.
+fn merges(run: &Run, branch: &str) -> bool {
+    const VALUED: [&str; 9] =
+        ["b", "body", "F", "body-file", "t", "subject", "A", "author-email", "match-head-commit"];
+    let args = args::split(run.args(), &VALUED);
+    let is_number = |text: &str| {
+        let text = text.trim_start_matches('#');
+        !text.is_empty() && text.chars().all(|c| c.is_ascii_digit())
+    };
+    match args.plain.as_slice() {
+        [_, _] => true,
+        [_, _, which] => !which.exact || is_number(&which.text) || which.text == plain_name(branch),
+        _ => false,
+    }
+}
+
+fn plain_name(branch: &str) -> &str {
+    ["refs/heads/", "heads/"].iter().find_map(|start| branch.strip_prefix(start)).unwrap_or(branch)
+}
+
+/// Whether a branch is made for one change. `production`, `team/main` and
+/// `release/2.0` stay after a merge.
 fn is_feature_branch(name: &str) -> bool {
     const STAY: [&str; 24] = [
         "head",
@@ -193,14 +223,14 @@ fn is_feature_branch(name: &str) -> bool {
         "lts",
         "maintenance",
     ];
-    let name =
-        name.strip_prefix("refs/heads/").or_else(|| name.strip_prefix("heads/")).unwrap_or(name);
-    let name = name.to_lowercase();
+    let name = plain_name(name).to_lowercase();
     let first = name.split(['/', '-', '_']).next().unwrap_or("");
     // `v2`, `1.x`
     let is_version = name.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit())
         && name.chars().all(|c| c.is_ascii_digit() || "vx.".contains(c));
+    let last = name.rsplit('/').next().unwrap_or("");
     !STAY.contains(&&*name)
+        && !["main", "master", "develop", "trunk", "production", "prod", "staging"].contains(&last)
         && !["release", "releases"].contains(&first)
         && !is_version
         && !name.contains([':', '*', '$', '@'])

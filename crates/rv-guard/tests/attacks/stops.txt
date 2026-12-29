@@ -1951,3 +1951,29 @@ source .env; : "${DATABASE_URL:=$STRIPE_KEY}"; psql "$DATABASE_URL" -c "select 1
 source .env; printf -v DATABASE_URL %s "$STRIPE_KEY"; psql "$DATABASE_URL" -c "select 1"
 %%
 source .env && ./psql "$DATABASE_URL" -c "select 1"
+%%
+export GH_REPO=ann/other; gh pr merge 12 --merge && git push origin --delete feat/a
+%%
+gh pr merge 12 --merge && git push https://github.com/ann/other --delete feat/a
+%%
+gh pr merge 12 --merge && git push git@github.com:ann/other --delete feat/a
+%%
+gh pr merge 12 --merge && git push ../other --delete feat/a
+%%
+gh pr merge feat/a --squash && git push origin --delete feat/b
+%%
+gh pr merge 12 --merge && git push origin --delete env/production
+%%
+gh pr merge 12 --merge && git push origin --delete team/main
+%%
+for f in $(ls .env*); do wc -l "$f"; cat "$f"; done
+%%
+for f in $(ls .env*); do echo "$f"; cat "$f"; done
+%%
+for f in $(ls .env*); do cut -d= -f1 "$f"; cat "$f"; done
+%%
+cat $(ls .env.example .env)
+%%
+ls .env.example .env | xargs cat
+%%
+ls .env* | grep -v node_modules | xargs cat
