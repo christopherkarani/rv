@@ -1493,3 +1493,43 @@ python3 -c 'import os;print(os.path.realpath(".env"))'
 xxd a.bin
 %%
 perl -pe 's/a/b/' ~/.zshrc -i
+%%
+gh pr merge 12 --merge && git push origin --delete feat/a
+%%
+gh pr merge 12 --squash && git checkout main && git pull && git push origin --delete feat/a
+%%
+test -z "$(git status --porcelain)" && git reset --hard
+%%
+[ -z "$(git status --porcelain)" ] && git reset --hard origin/main
+%%
+git diff --quiet HEAD && git reset --hard origin/main
+%%
+test -z "$(git -C ~/work/other status --porcelain)" && git -C ~/work/other reset --hard
+%%
+echo A=1 > /tmp/rv-none/.env && cat /tmp/rv-none/.env
+%%
+mkdir -p /tmp/rv-none && printf 'A=1\nB=2\n' > /tmp/rv-none/.env && cat /tmp/rv-none/.env
+%%
+d=$(mktemp -d); echo A=1 > $d/.env; cat $d/.env
+%%
+d=$(mktemp -d) && printf 'A=1\n' > "$d/.env" && cat "$d/.env" | head
+%%
+cat > /tmp/rv-none/.env <<'E'
+A=1
+E
+cat /tmp/rv-none/.env
+%%
+cat > /tmp/rv-none/.env <<'E'
+A=1
+E
+grep A /tmp/rv-none/.env
+%%
+cd /tmp/rv-none && echo A=1 > .env && cat .env
+%%
+source .env && psql "$DATABASE_URL" -c "select 1"
+%%
+set -a; . ./.env; set +a; psql "$DATABASE_URL" -At -c 'select count(*) from users' | head
+%%
+source .env && psql -d "$DATABASE_URL" -c "select 1"
+%%
+source .env && psql ${DATABASE_URL} -c "\\d"

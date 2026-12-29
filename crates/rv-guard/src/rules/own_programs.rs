@@ -238,9 +238,66 @@ pub(super) fn only_get_them(at: usize, runs: &[Run]) -> bool {
     let is_one = runs.get(at).is_some_and(|run| run.args().len() == 1 && run.under.is_empty());
     is_one
         && rest().all(|run| {
-            (starts(run) || is_quiet(run)) && names_no_key(run) && !writes_a_program(run)
+            asks_a_database(run)
+                || (starts(run) || is_quiet(run)) && names_no_key(run) && !writes_a_program(run)
         })
-        && runs.get(at + 1..).unwrap_or(&[]).iter().any(starts)
+        && runs.get(at + 1..).unwrap_or(&[]).iter().any(|run| starts(run) || asks_a_database(run))
+}
+
+/// `psql "$DATABASE_URL" -c "select 1"`: the address goes to the database, and
+/// what comes back is from there. `\getenv` and `\!` in the text would show
+/// what is set.
+fn asks_a_database(run: &Run) -> bool {
+    const PLAIN: [&str; 14] = [
+        "-A",
+        "-t",
+        "-q",
+        "-X",
+        "-x",
+        "-At",
+        "-tA",
+        "-qAt",
+        "-Atq",
+        "-qtA",
+        "-tAq",
+        "--csv",
+        "--no-psqlrc",
+        "--tuples-only",
+    ];
+    if run.program() != "psql"
+        || run.fed.is_some()
+        || run.is_function
+        || !run.assigns.is_empty()
+        || !run.under.iter().all(|wrapper| AROUND.contains(&&**wrapper))
+        || run.redirects.iter().any(|to| !tells_no_key(&to.target))
+    {
+        return false;
+    }
+    let is_address = |word: &Word| {
+        let source = word.source.trim_matches('"');
+        let name = source.strip_prefix('$').unwrap_or("");
+        let name = name.strip_prefix('{').and_then(|n| n.strip_suffix('}')).unwrap_or(name);
+        // psql shows an address that it can't read, so it must not be a key.
+        ["URL", "URI", "DSN"].iter().any(|end| name.ends_with(end))
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let is_question = |word: &Word| {
+        // `\dt users` describes a table.
+        let text = word.text.strip_prefix("\\d").unwrap_or(&word.text);
+        word.exact && !text.contains(['\\', '$', '`']) && !word.source.contains(['$', '`'])
+    };
+    let (mut addresses, mut questions) = (0, 0);
+    let mut args = run.args().iter();
+    while let Some(word) = args.next() {
+        match word.text.as_str() {
+            "-c" | "--command" if args.next().is_some_and(is_question) => questions += 1,
+            "-d" | "--dbname" if args.next().is_some_and(is_address) => addresses += 1,
+            text if PLAIN.contains(&text) => {}
+            _ if is_address(word) => addresses += 1,
+            _ => return false,
+        }
+    }
+    addresses == 1 && questions > 0
 }
 
 /// `echo 'console.log(process.env)' > a.js`: what starts then is not a program

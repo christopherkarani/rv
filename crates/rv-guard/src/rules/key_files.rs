@@ -29,7 +29,12 @@ use own::Shows;
 
 /// A command that reads, copies, sends or overwrites a key file.
 #[must_use]
-pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
+pub(crate) fn on_run(
+    seen: &[Look],
+    made_up: &[PathBuf],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
     let mut found = Vec::new();
     for Look { run, touches } in seen {
         if asks_the_keyring(run) {
@@ -49,7 +54,7 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
                 && place().is_some_and(|place| {
                     is_in_a_cache(&place, &around.home) && places::real(&place) == place
                 });
-            if is_swept {
+            if is_swept || place().is_some_and(|place| made_up.contains(&place)) {
                 continue;
             }
             let takes_all = copies && touch.deep && touch.how.opens();

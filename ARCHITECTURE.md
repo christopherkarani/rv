@@ -213,6 +213,8 @@ they do to which path. The rules are in `rules/folders.rs`:
 | Anywhere else outside the project | `rm -rf` stops; a move runs only from one folder in the home folder to another | runs |
 | Below `~/.cache`, `~/Library/Caches` and Xcode's `DerivedData` | runs | runs |
 | `node_modules`, `.venv` and `bower_components` of another project | runs | runs |
+| `.build`, `target` and `.next` of another project, beside its `Package.swift`, `Cargo.toml` or `package.json` | runs | runs |
+| A part of another Git project, into a temporary folder | a move runs | |
 | An agent's skills and the temporary files of its jobs | `rm -rf` stops; a move runs | runs |
 | Only a variable says where: `rm -rf "$X"` | runs; `"$X/"` and `"$X"/*` stop, for they are `/` when X is empty | runs |
 | On another computer or in a container | `rm -rf` stops, but for its temporary folder | system and home folders stop |
@@ -226,17 +228,25 @@ One file outside the project may go: rv keeps a copy first. That is also why
 
 `git reset --hard` and `git clean -fd` run where nothing can be lost
 (`rules/fresh.rs`): right after a `git stash` that took all changes, in a copy
-that the same command made, and in a temporary folder.
+that the same command made, and in a temporary folder. `git reset --hard` also
+runs right after a check that nothing is unsaved.
+
+`git branch -D` runs when the last commit is also that of another branch or on
+the remote (`rules/refs.rs`), and a branch on the remote may go right after
+`gh pr merge`.
 
 ### Files of keys
 
-A command that would show a key stops. Three uses of `.env` show none and run:
+A command that would show a key stops. Five uses of `.env` show none and run:
 
 - `cut -d= -f1 .env` and its like (`rules/key_names.rs`), when every line of the
   file is a remark or a whole `NAME=value`;
 - `source .env && npm start` (`rules/own_programs.rs`), when the keys go to a
   program of the project and nothing else in the command can print them;
-- `vercel env pull .env.local`. Undo keeps the file that was there.
+- `vercel env pull .env.local`. Undo keeps the file that was there;
+- `source .env && psql "$DATABASE_URL" -c "select 1"`;
+- `echo A=1 > /tmp/t/.env && cat /tmp/t/.env` (`rules/made_up.rs`), a file that
+  the same command made up.
 
 ### Packs
 

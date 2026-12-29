@@ -281,7 +281,7 @@ impl Here<'_> {
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
                 let inside_home = places::is_in(place, home) && place.parent() != Some(home);
-                let stays = inside_home && !self.goes_into_temp();
+                let stays = inside_home && (!self.goes_into_temp() || is_part(landing, home));
                 (!stays).then(|| Why::Outside(act, place.clone()))
             }
             _ => None,
@@ -302,6 +302,7 @@ impl Here<'_> {
         };
         let home = &self.around.home;
         is_one(&landing.named, home) && is_one(&landing.real, &places::real(home))
+            || is_built(landing, home)
     }
 
     /// Whether a place is in the project or a temporary folder, by its name
@@ -673,6 +674,39 @@ impl Why {
         let instead = (!deletes_all).then(|| instead.to_owned());
         Stop { instead, yours_to_run, ..stop(rule, &harm, part) }
     }
+}
+
+/// `~/work/other/.build` with `Package.swift` beside it: the build makes it
+/// again. `build` and `dist` can be somebody's own.
+fn is_built(landing: &Landing, home: &Path) -> bool {
+    const BUILT: [(&str, &str); 3] =
+        [(".build", "Package.swift"), ("target", "Cargo.toml"), (".next", "package.json")];
+    let place = &landing.named;
+    let folder = place.parent().filter(|_| places::is_in(place, home) && !landing.sweeps);
+    let real = places::real(home);
+    // By way of a link it may be another folder.
+    let is_itself = place.strip_prefix(home).ok() == landing.real.strip_prefix(&real).ok();
+    is_itself
+        && folder.is_some_and(|folder| {
+            BUILT.iter().any(|(name, file)| {
+                place.file_name().is_some_and(|it| it == *name) && folder.join(file).is_file()
+            })
+        })
+}
+
+/// A part of a Git project in the home folder, and no project itself. It may
+/// be set aside in a temporary folder.
+fn is_part(landing: &Landing, home: &Path) -> bool {
+    let place = &landing.real;
+    let home = places::real(home);
+    let above = place.ancestors().skip(1).take_while(|above| **above != *home);
+    let is_in_one =
+        places::is_in(place, &home) && above.into_iter().any(|above| above.join(".git").exists());
+    is_in_one
+        && !landing.sweeps
+        && !place.iter().any(|part| part == ".git")
+        && place.exists()
+        && !places::holds_a_repository(place)
 }
 
 #[cfg(test)]

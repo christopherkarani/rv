@@ -10,8 +10,10 @@ pub mod folders;
 mod fresh;
 pub mod key_files;
 mod key_names;
+mod made_up;
 mod names;
 mod own_programs;
+mod refs;
 pub mod rv_itself;
 
 use std::path::Path;
@@ -52,7 +54,8 @@ pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Aro
     let Some(run) = reading.runs.get(at) else { return Vec::new() };
     let seen = rv_itself::touch::look(run, Goes::of(at, &reading.runs, call), call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
-    stops.extend(key_files::on_run(&seen, call, around));
+    let made_up = made_up::files(at, &reading.runs, call, around);
+    stops.extend(key_files::on_run(&seen, &made_up, call, around));
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let facts = rv_packs::Facts {
         on: &|pack| around.config.packs.contains(pack),

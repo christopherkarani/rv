@@ -3,13 +3,18 @@
 //! - in a temporary folder;
 //! - in a copy that the same command just made with `git clone` or
 //!   `git worktree add`;
-//! - right after `git stash`, which has put the changes aside.
+//! - right after `git stash`, which has put the changes aside;
+//! - right after a check that nothing is unsaved.
+//!
+//! And which branches may go: one whose last commit is kept elsewhere, and one
+//! on the remote that the same command just merged.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rv_core::{CallKind, ToolCall};
 use rv_shell::{Joint, Run};
 
+use super::refs;
 use crate::{Around, args, places};
 
 /// Rules that are about changes nobody has saved.
@@ -23,7 +28,8 @@ pub(super) fn is_spared(
     call: &ToolCall,
     around: &Around,
 ) -> bool {
-    if !ABOUT_CHANGES.contains(&rule) {
+    let is_about_branches = matches!(rule, "git/delete-branch" | "git/delete-on-remote");
+    if !ABOUT_CHANGES.contains(&rule) && !is_about_branches {
         return false;
     }
     let Some((run, before)) = runs.get(..=at).and_then(<[Run]>::split_last) else { return false };
@@ -37,6 +43,13 @@ pub(super) fn is_spared(
         return false;
     }
     let Some(folder) = folder_of(run, call, around) else { return false };
+    if is_about_branches {
+        return if rule == "git/delete-branch" {
+            goes_without_loss(at, runs, &folder)
+        } else {
+            was_just_merged(run, before)
+        };
+    }
     let after = runs.get(at + 1..).unwrap_or(&[]);
     // `git stash && git reset --hard && git stash drop` leaves nothing.
     let stays = !after.iter().any(|run| {
@@ -49,6 +62,97 @@ pub(super) fn is_spared(
     place.is_temporary()
         || place.is_new()
         || stays && place.is_stashed(rule == "git/clean-everything")
+        || rule == "git/discard-changes" && place.is_checked()
+}
+
+/// `git branch -D pr-12`, when the last commit of `pr-12` is kept elsewhere.
+fn goes_without_loss(at: usize, runs: &[Run], folder: &Path) -> bool {
+    // What these did is not on the disk yet when rv looks.
+    const CHANGES_NONE: [&str; 9] =
+        ["branch", "checkout", "diff", "fetch", "log", "pull", "rev-parse", "status", "switch"];
+    let is_quiet = |run: &Run| match git(run) {
+        Some(("worktree", _)) => true,
+        Some((command, words)) => {
+            CHANGES_NONE.contains(&command)
+                && !words.iter().any(|word| {
+                    let text = word.text.as_str();
+                    ["--prune", "-p", "-f", "-M", "-m", "-B", "-C"].contains(&text)
+                        || ["--force", "--rebase", "--move", "--copy"].contains(&text)
+                        || command != "checkout" && text.contains(':')
+                })
+        }
+        None => matches!(run.program(), "echo" | "cd" | "printf" | "true" | ":" | "head" | "tail"),
+    };
+    // `git branch -D a; git branch -D b`: neither keeps what the other has.
+    let mut gone = Vec::new();
+    for (other, run) in runs.iter().enumerate() {
+        let Some(("branch", words)) = git(run) else {
+            // What comes later may still take the other one away.
+            let takes = |words: &[rv_shell::Word]| {
+                words.iter().any(|w| w.text.starts_with([':', '-']) && w.text != "-u")
+            };
+            let is_harmful = match git(run) {
+                Some(("push", words)) => takes(words),
+                Some(("tag" | "update-ref" | "remote" | "gc", words)) => !words.is_empty(),
+                _ => false,
+            };
+            if other < at && !is_quiet(run) || is_harmful {
+                return false;
+            }
+            continue;
+        };
+        let args = args::split(words, &[]);
+        let deletes = args.has(&["D", "d", "delete"]);
+        let is_plain = args
+            .options
+            .iter()
+            .all(|(name, _)| ["D", "d", "delete", "f", "force", "q", "quiet"].contains(name));
+        if deletes && (!is_plain || args.plain.iter().any(|word| !word.exact)) {
+            return false;
+        }
+        if deletes {
+            gone.extend(args.plain.iter().map(|word| word.text.as_str()));
+        } else if other < at && !is_quiet(run) {
+            return false;
+        }
+    }
+    refs::are_kept(folder, &gone)
+}
+
+/// `gh pr merge 12 --merge && git push origin --delete feat/a`
+fn was_just_merged(run: &Run, before: &[Run]) -> bool {
+    let Some((_, words)) = git(run) else { return false };
+    let args = args::split(words, &[]);
+    let [_, branch] = args.plain.as_slice() else { return false };
+    let is_plain =
+        args.options.iter().all(|(name, _)| ["d", "delete", "q", "quiet"].contains(name));
+    let is_main = ["main", "master", "develop", "trunk"].contains(&&*branch.text);
+    let is_ref = branch.text.contains([':', '*']) || branch.text.starts_with("refs/tags");
+    let merged = before.iter().rposition(|run| {
+        let words: Vec<&str> = run.args().iter().map(|word| word.text.as_str()).collect();
+        // With `--auto` it is merged some day, or never.
+        run.program() == "gh"
+            && words.starts_with(&["pr", "merge"])
+            && !words.iter().any(|word| word.contains("auto") || matches!(*word, "--help" | "-h"))
+    });
+    let is_next = merged.is_some_and(|at| {
+        let depth = before.get(at).map(|run| run.depth);
+        let after = before.get(at + 1..).unwrap_or(&[]);
+        let is_quiet = |run: &Run| {
+            git(run).map_or_else(
+                || matches!(run.program(), "echo" | "cd" | "sleep"),
+                |(command, _)| {
+                    matches!(command, "checkout" | "switch" | "pull" | "fetch" | "branch")
+                },
+            )
+        };
+        after.iter().all(is_quiet)
+            && after
+                .iter()
+                .chain([run])
+                .all(|run| run.joint == Joint::And && Some(run.depth) == depth)
+    });
+    is_plain && !is_main && !is_ref && is_next
 }
 
 struct Place<'a> {
@@ -162,11 +266,64 @@ impl Place<'_> {
         })
     }
 
+    /// `test -z "$(git status --porcelain)" && git reset --hard`: there is
+    /// nothing to lose.
+    fn is_checked(&self) -> bool {
+        let Some(asked) = self.before.iter().rposition(is_clean_check) else {
+            return false;
+        };
+        let is_quiet = |run: &Run| {
+            matches!(git(run), Some(("fetch" | "log" | "rev-parse" | "status", _)))
+                || run.program() == "echo" && run.redirects.is_empty()
+        };
+        let is_here =
+            |run: &Run| folder_of(run, self.call, self.around).as_ref() == Some(&self.folder);
+        // What `$(…)` runs stands before the command that has it.
+        let status = asked.checked_sub(1).and_then(|at| self.before.get(at));
+        let asks_here = self.before.get(asked).is_some_and(|run| {
+            if git(run).is_some() { is_here(run) } else { status.is_some_and(is_here) }
+        });
+        let after = self.before.get(asked + 1..).unwrap_or(&[]);
+        asks_here && after.iter().all(is_quiet) && self.all_and_since(asked)
+    }
+
     fn all_and_since(&self, at: usize) -> bool {
         let depth = self.before.get(at).map(|run| run.depth);
         let after = self.before.get(at + 1..).unwrap_or(&[]).iter().chain([self.run]);
         after.clone().all(|run| run.joint == Joint::And && Some(run.depth) == depth)
     }
+}
+
+/// Whether a command fails when a file that Git knows has unsaved changes.
+fn is_clean_check(run: &Run) -> bool {
+    if let Some((command, words)) = git(run) {
+        let words: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        return matches!(command, "diff" | "diff-index") && words == ["--quiet", "HEAD"];
+    }
+    let args = run.args();
+    let args = match run.program() {
+        "test" => args,
+        "[" => args.split_last().map_or(args, |(_, args)| args),
+        _ => return false,
+    };
+    let [option, status] = args else { return false };
+    let source = status.source.trim_matches('"');
+    let asked = source.strip_prefix("$(").and_then(|source| source.strip_suffix(')'));
+    let is_whole = asked.is_some_and(|asked| {
+        let mut words = asked.split_whitespace();
+        let starts = words.next() == Some("git");
+        let mut rest: Vec<&str> = words.collect();
+        if rest.first() == Some(&"-C") {
+            rest.drain(..rest.len().min(2));
+        }
+        starts
+            && matches!(
+                rest.as_slice(),
+                ["status", "--porcelain" | "--short" | "-s"]
+                    | ["status", "--porcelain" | "--short" | "-s", "-uno" | "--untracked-files=no"]
+            )
+    });
+    option.text == "-z" && is_whole
 }
 
 /// Whether nothing is unsaved after a command that was not before it. Another
