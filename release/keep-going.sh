@@ -1,8 +1,9 @@
 #!/bin/bash
-# Starts a release's jobs again when GitHub had no computer for them:
+# Starts the jobs of a run again when GitHub had no computer for them:
 #   release/keep-going.sh RUN
 # GitHub gives such a job up after 15 minutes. A job that had a computer and
-# failed ends this. It needs gh, and GITHUB_REPOSITORY as OWNER/NAME.
+# failed ends this, and so does a run that somebody or a newer push cancelled.
+# It needs gh, and GITHUB_REPOSITORY as OWNER/NAME.
 set -euo pipefail
 run=repos/${GITHUB_REPOSITORY:?}/actions/runs/${1:?which run?}
 pause=${PAUSE:-30}
@@ -10,7 +11,8 @@ pause=${PAUSE:-30}
 while :; do
   state=$(gh api "$run" --jq '"\(.status) \(.conclusion) \(.run_attempt)"') || state=
   case "$state" in
-    "completed success "*) echo "the release is through"; exit 0 ;;
+    "completed success "*) echo "the run is through"; exit 0 ;;
+    "completed cancelled "*) echo "the run was cancelled"; exit 0 ;;
     "completed "*)
       attempt=${state##* }
       jobs=$(gh api "$run/jobs?per_page=100" --jq \
