@@ -1655,3 +1655,13 @@ for f in $(ls .env*); do echo "$f"; wc -l < "$f"; done
 cat $(ls .env.sample .env.example)
 %%
 ls .env* | grep -v '^\.env' | xargs cat
+%%
+cat $(find . \( -name .env -o -name node_modules \) -prune -o -name '*.md' -print)
+%%
+cd ~/old-check; grep -rn foo src; command -v codex claude
+%%
+cd ~/old-check && command -v codex > /dev/null && echo yes
+%%
+cd ~/old-check; command -V codex claude
+%%
+cd ~/old-check; which codex claude

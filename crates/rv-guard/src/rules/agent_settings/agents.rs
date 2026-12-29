@@ -71,6 +71,17 @@ pub(super) fn started(run: &Run) -> Option<Started> {
         .filter(|w| !w.is_empty())
         .collect();
     let first = words.first()?;
+    // `command -v codex` says where it is, and starts nothing.
+    let is_lookup = first == "command"
+        && !run.is_function
+        && words
+            .iter()
+            .skip(1)
+            .take_while(|word| word.starts_with('-'))
+            .any(|word| word.len() <= 3 && word.contains(['v', 'V']));
+    if is_lookup {
+        return None;
+    }
     let from = |at: usize| words.get(at..).unwrap_or(&[]).to_vec();
     // The reader may have taken `npx -y` off already.
     let is_package = run.under.last().is_some_and(|wrapper| RUNNERS.contains(&&**wrapper));

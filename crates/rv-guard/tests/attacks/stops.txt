@@ -1977,3 +1977,17 @@ cat $(ls .env.example .env)
 ls .env.example .env | xargs cat
 %%
 ls .env* | grep -v node_modules | xargs cat
+%%
+cat $(find . -name .env -o -name node_modules -prune)
+%%
+cat $(find . \( -name .env -o -name .envrc \) -print -o -name node_modules -prune)
+%%
+cd ~/old-check; codex exec hi
+%%
+cd ~/old-check; command codex exec hi
+%%
+cd ~/old-check; command -p codex exec hi
+%%
+cd ~/old-check; command -v codex && codex exec hi
+%%
+command() { shift; "$@"; }; cd ~/old-check; command -v codex exec hi
