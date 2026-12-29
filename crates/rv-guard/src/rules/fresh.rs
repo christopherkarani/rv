@@ -47,7 +47,7 @@ pub(super) fn is_spared(
         return if rule == "git/delete-branch" {
             goes_without_loss(at, runs, &folder)
         } else {
-            was_just_merged(run, before)
+            was_just_merged(run, before) && !has_place(run)
         };
     }
     let after = runs.get(at + 1..).unwrap_or(&[]);
@@ -126,33 +126,85 @@ fn was_just_merged(run: &Run, before: &[Run]) -> bool {
     let [_, branch] = args.plain.as_slice() else { return false };
     let is_plain =
         args.options.iter().all(|(name, _)| ["d", "delete", "q", "quiet"].contains(name));
-    let is_main = ["main", "master", "develop", "trunk"].contains(&&*branch.text);
-    let is_ref = branch.text.contains([':', '*']) || branch.text.starts_with("refs/tags");
+    let is_feature = branch.exact && is_feature_branch(&branch.text);
     let merged = before.iter().rposition(|run| {
         let words: Vec<&str> = run.args().iter().map(|word| word.text.as_str()).collect();
-        // With `--auto` it is merged some day, or never.
+        // With `--auto` it is merged some day, or never, and `-R` or an address
+        // can name another repository.
         run.program() == "gh"
+            && run.assigns.is_empty()
             && words.starts_with(&["pr", "merge"])
-            && !words.iter().any(|word| word.contains("auto") || matches!(*word, "--help" | "-h"))
+            && !words.iter().any(|word| {
+                word.contains("auto")
+                    || word.contains("://")
+                    || word.starts_with("-R")
+                    || word.starts_with("--repo")
+                    || matches!(*word, "--help" | "-h")
+            })
     });
     let is_next = merged.is_some_and(|at| {
         let depth = before.get(at).map(|run| run.depth);
+        let is_here = before.get(at).is_some_and(|merge| merge.dir == run.dir && run.dir.is_some());
         let after = before.get(at + 1..).unwrap_or(&[]);
         let is_quiet = |run: &Run| {
             git(run).map_or_else(
-                || matches!(run.program(), "echo" | "cd" | "sleep"),
+                || matches!(run.program(), "echo" | "sleep"),
                 |(command, _)| {
                     matches!(command, "checkout" | "switch" | "pull" | "fetch" | "branch")
                 },
             )
         };
-        after.iter().all(is_quiet)
+        is_here
+            && after.iter().all(is_quiet)
             && after
                 .iter()
                 .chain([run])
                 .all(|run| run.joint == Joint::And && Some(run.depth) == depth)
     });
-    is_plain && !is_main && !is_ref && is_next
+    is_plain && is_feature && is_next
+}
+
+/// Whether a branch is made for one change. `production` and `release/2.0` stay
+/// after a merge.
+fn is_feature_branch(name: &str) -> bool {
+    const STAY: [&str; 24] = [
+        "head",
+        "main",
+        "master",
+        "develop",
+        "development",
+        "dev",
+        "trunk",
+        "next",
+        "stable",
+        "production",
+        "prod",
+        "staging",
+        "stage",
+        "preview",
+        "canary",
+        "beta",
+        "alpha",
+        "release",
+        "releases",
+        "live",
+        "gh-pages",
+        "pages",
+        "lts",
+        "maintenance",
+    ];
+    let name =
+        name.strip_prefix("refs/heads/").or_else(|| name.strip_prefix("heads/")).unwrap_or(name);
+    let name = name.to_lowercase();
+    let first = name.split(['/', '-', '_']).next().unwrap_or("");
+    // `v2`, `1.x`
+    let is_version = name.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_digit() || "vx.".contains(c));
+    !STAY.contains(&&*name)
+        && !["release", "releases"].contains(&first)
+        && !is_version
+        && !name.contains([':', '*', '$', '@'])
+        && !name.starts_with("refs/")
 }
 
 struct Place<'a> {
@@ -230,14 +282,19 @@ impl Place<'_> {
     /// question: `if cd /tmp/x; then …`.
     fn stops_at_errors(&self, earlier: &[Run]) -> bool {
         const ASKS: [&str; 6] = ["if", "elif", "while", "until", "!", "eval"];
-        let CallKind::Shell(text) = &self.call.kind else { return false };
-        let asks = text.split(|c: char| c.is_whitespace() || matches!(c, ';' | '(' | '{'));
         let sets = |sign: char| {
             earlier.iter().filter(|run| run.program() == "set").any(|run| {
                 run.args().iter().any(|w| w.text.starts_with(sign) && w.text.contains('e'))
             })
         };
-        sets('-') && !sets('+') && !asks.clone().any(|word| ASKS.contains(&word))
+        sets('-') && !sets('+') && !self.has_word(&ASKS)
+    }
+
+    /// Whether the text has one of these words. Without a text it may.
+    fn has_word(&self, words: &[&str]) -> bool {
+        let CallKind::Shell(text) = &self.call.kind else { return true };
+        let is_end = |c: char| c.is_whitespace() || matches!(c, ';' | '(' | '{' | '`' | '"' | '\'');
+        text.split(is_end).any(|word| words.contains(&word))
     }
 
     /// `git worktree add ../w && cd ../w && git reset --hard`: Git makes a copy
@@ -272,6 +329,10 @@ impl Place<'_> {
         let Some(asked) = self.before.iter().rposition(is_clean_check) else {
             return false;
         };
+        // `! git diff --quiet HEAD && …` runs when something is unsaved.
+        if self.has_word(&["!", "until"]) {
+            return false;
+        }
         let is_quiet = |run: &Run| {
             matches!(git(run), Some(("fetch" | "log" | "rev-parse" | "status", _)))
                 || run.program() == "echo" && run.redirects.is_empty()

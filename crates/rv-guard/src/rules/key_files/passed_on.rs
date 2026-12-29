@@ -4,9 +4,13 @@
 //! if it had been typed. Only names of `.env` files are followed, and only
 //! from programs that print the names they are given.
 
+use std::path::Path;
+
+use rv_core::ToolCall;
 use rv_shell::{Joint, Run, Word};
 
 use crate::rules::rv_itself::words::base;
+use crate::{Around, places};
 
 /// A name that a command prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +36,7 @@ struct Shell<'a> {
 
 /// The command at `at` with these names in it, and the names. None when it
 /// gets none.
-pub(super) fn to(at: usize, runs: &[Run], text: &str) -> Option<(Run, Vec<String>)> {
+pub(in crate::rules) fn to(at: usize, runs: &[Run], text: &str) -> Option<(Run, Vec<String>)> {
     if !text.contains("env") {
         return None;
     }
@@ -43,6 +47,43 @@ pub(super) fn to(at: usize, runs: &[Run], text: &str) -> Option<(Run, Vec<String
         last = Some(shell.step(run, goes_on));
     }
     last.filter(|(_, names)| !names.is_empty())
+}
+
+/// `ls .env*` gives the files that are there, and each is opened by its name.
+/// The command once for each of them, or once as it is.
+pub(in crate::rules) fn one_by_one(
+    run: Run,
+    names: Vec<String>,
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<(Run, Vec<String>)> {
+    const MOST: usize = 50;
+    let [name] = names.as_slice() else { return vec![(run, names)] };
+    let Some(start) = name.strip_suffix('*').filter(|start| base(start).starts_with(".env")) else {
+        return vec![(run, names)];
+    };
+    let place = places::of_word(start, &run, call, around);
+    let files = place.as_deref().and_then(Path::parent).and_then(|folder| folder.read_dir().ok());
+    let wanted = base(start);
+    let files = files.into_iter().flatten().map_while(Result::ok);
+    let files = files.filter_map(|file| file.file_name().into_string().ok());
+    let mut found: Vec<String> =
+        files.filter_map(|file| file.strip_prefix(wanted).map(str::to_owned)).take(MOST).collect();
+    if found.len() == MOST {
+        return vec![(run, names)];
+    }
+    // `find` looks in other folders too, and one may be made on the way.
+    found.push(if wanted.ends_with('.') { "local" } else { "" }.to_owned());
+    let with = |end: String| {
+        let mut run = run.clone();
+        let full = format!("{start}{end}");
+        for word in run.words.iter_mut().chain(run.redirects.iter_mut().map(|it| &mut it.target)) {
+            word.text = word.text.replace(name.as_str(), &full);
+            word.source.clone_from(&word.text);
+        }
+        (run, vec![full])
+    };
+    found.into_iter().map(with).collect()
 }
 
 impl Shell<'_> {
@@ -64,8 +105,14 @@ impl Shell<'_> {
         for word in words.chain(filled.redirects.iter_mut().map(|it| &mut it.target)) {
             let Some((mark, name)) = self.fits(word, run, &inside, &piped) else { continue };
             word.text = word.text.replacen(&mark, &name.text, 1);
+            word.exact = !word.text.contains(['$', '…', '`']);
+            word.source.clone_from(&word.text);
             names.push(word.text.clone());
             used.push(name);
+        }
+        if !names.is_empty() {
+            // It is as if xargs had not been there.
+            filled.under.retain(|by| by != "xargs");
         }
         self.kept.extend(inside.into_iter().filter(|name| !used.contains(name)));
 

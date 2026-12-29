@@ -946,6 +946,18 @@ fn a_part_of_another_project_may_be_set_aside() {
         "rm -rf ~/work/other/.build",
         "mv ~/work/other/old /tmp/aside/",
         "mkdir -p /tmp/aside && mv ~/work/other/old ~/work/other/build /tmp/aside/",
+        "mv ~/work/other/old /tmp/aside/ && mv ~/work/other/build /tmp/aside/ && rm -f notes.txt",
+    ]);
+    // What is set aside must also stay there.
+    place.stop(&[
+        "mv ~/work/other/old /tmp/aside && rm -rf /tmp/aside",
+        "mv ~/work/other/old /tmp/; rm -rf /tmp/old",
+        "mv ~/work/other/old /tmp/ && cd /tmp && rm -rf old",
+        "mv ~/work/other/old /tmp/aside && find /tmp/aside -delete",
+        "mv ~/work/other/old /tmp/aside; mv /tmp/aside /dev/null",
+        "t=$(mktemp -d); mv ~/work/other/old \"$t\"; rm -rf \"$t\"",
+        "t=$(mktemp -d) && trap 'rm -rf \"$t\"' EXIT && mv ~/work/other/old \"$t\"/",
+        "rsync -a --remove-source-files ~/work/other/old /tmp/aside/ && rm -rf /tmp/aside",
     ]);
     place.stop(&[
         "rm -rf ~/work/other/build",

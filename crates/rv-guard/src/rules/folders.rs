@@ -281,7 +281,8 @@ impl Here<'_> {
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
                 let inside_home = places::is_in(place, home) && place.parent() != Some(home);
-                let stays = inside_home && (!self.goes_into_temp() || is_part(landing, home));
+                let stays = inside_home
+                    && (!self.goes_into_temp() || is_part(landing, home) && !self.empties_temp());
                 (!stays).then(|| Why::Outside(act, place.clone()))
             }
             _ => None,
@@ -345,6 +346,22 @@ impl Here<'_> {
             places::of_word(&touch.word.text, self.run, self.call, self.around)
         });
         places.any(|place| places::depth_in_temp(&place).is_some())
+    }
+
+    /// `mv ~/work/shop/src /tmp/x && rm -rf /tmp/x`: what is set aside there
+    /// does not stay.
+    fn empties_temp(&self) -> bool {
+        let others = self.runs.iter().filter(|run| !std::ptr::eq(*run, self.run));
+        others.into_iter().any(|run| {
+            touches(run).iter().any(|touch| {
+                let goes = matches!(touch.act, Act::Wipe | Act::Delete | Act::Move);
+                let places = landings(touch, run, self.call, self.around);
+                goes && places.is_none_or(|places| {
+                    places.is_empty()
+                        || places.iter().any(|it| places::depth_in_temp(&it.named).is_some())
+                })
+            })
+        })
     }
 
     /// `rm -rf $X`, `rm -rf ~/work/$X`, and any folder after a `cd "$X"`,

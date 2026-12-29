@@ -1895,3 +1895,59 @@ find config -name '.env.*' | xargs head
 find . -name .env -print0 | xargs -0 cat
 %%
 ls .env | xargs bash -c 'cat "$0"'
+%%
+source "$(realpath .env)" && env
+%%
+source "$(realpath .env)" && npm test && printenv
+%%
+source .env && ls "$STRIPE_KEY" && npm test
+%%
+source .env && git rev-parse "$STRIPE_KEY" && npm test
+%%
+ls .env | xargs cut -d= -f2
+%%
+ls .env | xargs sed -n 's/=.*/=/p;p'
+%%
+ls .env | xargs -I{} sh -c "cut -d= -f1 {}; cat {}"
+%%
+! git diff --quiet HEAD && git reset --hard
+%%
+! test -z "$(git status --porcelain)" && git reset --hard
+%%
+until git diff --quiet HEAD && git reset --hard; do sleep 1; done
+%%
+gh pr merge 12 -R ann/other --merge && git push origin --delete feat/a
+%%
+gh pr merge https://github.com/ann/other/pull/3 --merge && git push origin --delete feat/a
+%%
+GH_REPO=ann/other gh pr merge 12 --merge && git push origin --delete feat/a
+%%
+gh pr merge 12 --merge && cd ../other && git push origin --delete feat/a
+%%
+gh pr merge 12 --merge && git -C ../other push origin --delete feat/a
+%%
+gh pr merge 12 --merge && git push origin --delete "$b"
+%%
+gh pr merge 12 --merge && git push origin --delete HEAD
+%%
+gh pr merge 12 --merge && git push origin --delete refs/heads/main
+%%
+gh pr merge 12 --merge && git push origin --delete Main
+%%
+gh pr merge 12 --merge && git push origin --delete production
+%%
+gh pr merge 12 --merge && git push origin --delete release/2.0
+%%
+gh pr merge 12 --merge && git push origin --delete v2
+%%
+gh pr merge 12 --merge && git push origin --delete gh-pages
+%%
+source .env; DATABASE_URL=$STRIPE_KEY; psql "$DATABASE_URL" -c "select 1"
+%%
+source .env; for DATABASE_URL in $STRIPE_KEY; do psql "$DATABASE_URL" -c "select 1"; done
+%%
+source .env; : "${DATABASE_URL:=$STRIPE_KEY}"; psql "$DATABASE_URL" -c "select 1"
+%%
+source .env; printf -v DATABASE_URL %s "$STRIPE_KEY"; psql "$DATABASE_URL" -c "select 1"
+%%
+source .env && ./psql "$DATABASE_URL" -c "select 1"

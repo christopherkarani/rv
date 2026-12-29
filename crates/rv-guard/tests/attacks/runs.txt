@@ -1611,3 +1611,27 @@ find . -name .env -o -name '*.md' | head -5
 ls .env; ls src | xargs cat
 %%
 find . -name .env | sort; find src -name '*.ts' | xargs cat
+%%
+for f in $(ls .env*); do cut -d= -f1 "$f"; done
+%%
+ls .env | xargs cut -d= -f1
+%%
+ls .env | xargs sed 's/=.*/=/'
+%%
+ls .env | xargs -I{} sh -c "cut -d= -f1 {}"
+%%
+source "$(realpath .env)" && npm test
+%%
+set -a; . "$(realpath .env)"; set +a; npm test
+%%
+source "$(git rev-parse --show-toplevel)/.env" && npm test
+%%
+find . -name '.env*' | while read -r f; do awk -F= '{print $1}' "$f"; done
+%%
+gh pr merge 12 --merge && git push origin --delete refs/heads/feat/a
+%%
+gh pr merge 12 --squash && echo merged && git push origin --delete fix/release-notes
+%%
+source .env && echo "asking DATABASE_URL" && psql "$DATABASE_URL" -c "select 1"
+%%
+source .env && /opt/homebrew/bin/psql "$DATABASE_URL" -c "select 1"
