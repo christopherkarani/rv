@@ -7,7 +7,7 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
 
 - Many rv programs can start at once on a Mac. macOS was then too busy to say
   which certificates it trusts, and rv gave up. Now rv waits for the answer.
-- A script that cuts a text into words is no longer taken for one that runs it.
+- rv sees in more ways that a script runs the text it is given.
 
 ## 0.4.0
 
