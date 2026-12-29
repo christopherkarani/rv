@@ -26,6 +26,10 @@ on:
         description: "Makes no release: prints why Apple refused the submission with this id"
         type: string
         default: ""
+      keep_going:
+        description: "Makes no release: starts the jobs of this run again for as long as GitHub has no computer for them"
+        type: string
+        default: ""
   pull_request:
     types: [labeled]
 
@@ -61,8 +65,25 @@ jobs:
           (umask 077 && printf %s "$NOTARY_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH")
           release/notary-log.py "$SUBMISSION"
 
+  again:
+    name: keep a release going
+    if: github.event_name == 'workflow_dispatch' && inputs.keep_going != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.keep_going }}
+        run: release/keep-going.sh "$RUN"
+
   ready:
-    if: (github.event_name == 'workflow_dispatch' && inputs.why_refused == '') || github.event.label.name == 'try-release'
+    if: (github.event_name == 'workflow_dispatch' && inputs.why_refused == '' && inputs.keep_going == '') || github.event.label.name == 'try-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
