@@ -62,14 +62,19 @@ run codesign --verify --strict "$rv"
 # A bare program cannot carry Apple's ticket. macOS asks for it online.
 run ditto -c -k "$rv" "$work/rv.zip"
 apple=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
-run xcrun notarytool submit "$work/rv.zip" --wait --timeout 30m "${apple[@]}" | tee "$work/answer" || :
+run xcrun notarytool submit "$work/rv.zip" --wait --timeout 30m "${apple[@]}" 2>&1 | tee "$work/answer" || :
 if [ "${1:-}" != --dry-run ] && ! grep -q 'status: Accepted' "$work/answer"; then
-  echo "sign: Apple refused rv, for this reason:" >&2
-  xcrun notarytool log "$(awk '$1 == "id:" { print $2; exit }' "$work/answer")" "${apple[@]}" > "$work/why" || :
-  cat "$work/why" >&2
-  # 7000: the account may not have anything notarised. It says nothing of rv.
+  echo "sign: Apple did not notarise rv" >&2
+  submission=$(awk '$1 == "id:" { print $2; exit }' "$work/answer")
+  if [ -n "$submission" ]; then
+    xcrun notarytool log "$submission" "${apple[@]}" >> "$work/answer" || :
+    cat "$work/answer" >&2
+  fi
+  # Both are about the account and say nothing of rv: it may not have anything
+  # notarised (7000), or its holder has not accepted Apple's newest agreement.
   # The same file can be sent again later, and then counts as notarised.
-  [ "${WITHOUT_APPLE:-}" = 1 ] && grep -q '"statusCode": 7000,' "$work/why" || exit 1
+  [ "${WITHOUT_APPLE:-}" = 1 ] &&
+    grep -qE '"statusCode": 7000,|A required agreement is missing or has expired' "$work/answer" || exit 1
   echo "sign: rv is signed, but not notarised" >&2
   exit 0
 fi
