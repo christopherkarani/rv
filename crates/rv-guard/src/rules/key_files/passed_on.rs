@@ -257,12 +257,31 @@ fn named_by_find(args: &[Word]) -> Vec<&Word> {
         let [test, value] = pair else { continue };
         let before = at.checked_sub(1).and_then(|at| args.get(at));
         let is_not = before.is_some_and(|word| matches!(word.text.as_str(), "!" | "-not"))
-            || args.iter().skip(at).any(|word| word.text == "-prune");
+            || is_pruned(args.get(at + 2..).unwrap_or(&[]));
         if matches!(test.text.as_str(), "-name" | "-iname" | "-path" | "-wholename") && !is_not {
             found.push(value);
         }
     }
     found
+}
+
+/// Whether `-prune` belongs to the test in front of these words: not in
+/// `-name .env -o -name node_modules -prune`.
+fn is_pruned(after: &[Word]) -> bool {
+    let mut level = 0_usize;
+    // Behind an `-o`, up to the end of these brackets.
+    let mut is_other = false;
+    for word in after {
+        match word.text.as_str() {
+            "(" => level += 1,
+            ")" if level == 0 => is_other = false,
+            ")" => level -= 1,
+            "-o" | "-or" | "," if level == 0 => is_other = true,
+            "-prune" if level == 0 && !is_other => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Programs that hand on the lines they get. A `grep -v .env` takes these out.
