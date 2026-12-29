@@ -12,6 +12,7 @@ mod dotenv;
 mod left_out;
 mod names;
 mod own;
+pub(super) mod passed_on;
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +22,7 @@ use rv_shell::Run;
 
 use crate::rules::folders::is_in_a_cache;
 use crate::rules::rv_itself::spots::Name;
-use crate::rules::rv_itself::touch::{How, Look};
+use crate::rules::rv_itself::touch::{How, Look, Touch};
 use crate::rules::rv_itself::words;
 use crate::{Around, places, rules};
 use names::Kind;
@@ -29,7 +30,12 @@ use own::Shows;
 
 /// A command that reads, copies, sends or overwrites a key file.
 #[must_use]
-pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Stop> {
+pub(crate) fn on_run(
+    seen: &[Look],
+    made_up: &[PathBuf],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
     let mut found = Vec::new();
     for Look { run, touches } in seen {
         if asks_the_keyring(run) {
@@ -49,7 +55,7 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
                 && place().is_some_and(|place| {
                     is_in_a_cache(&place, &around.home) && places::real(&place) == place
                 });
-            if is_swept {
+            if is_swept || place().is_some_and(|place| made_up.contains(&place)) {
                 continue;
             }
             let takes_all = copies && touch.deep && touch.how.opens();
@@ -72,6 +78,28 @@ pub(crate) fn on_run(seen: &[Look], call: &ToolCall, around: &Around) -> Vec<Sto
     }
     found.truncate(1);
     found
+}
+
+/// What stops because of a `.env` file whose name another command gave.
+#[must_use]
+pub(crate) fn on_passed_name(
+    mut seen: Vec<Look>,
+    names: &[String],
+    made_up: &[PathBuf],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
+    for Look { touches, .. } in &mut seen {
+        // `curl -d @.env` opens a part of its word.
+        let is_passed = |touch: &Touch| names.iter().any(|name| name.ends_with(&touch.text));
+        touches.retain(|touch| touch.how.opens() && is_passed(touch));
+    }
+    let mut stops = on_run(&seen, made_up, call, around);
+    // The keyring and the like are judged with the command itself.
+    stops.retain(|stop| {
+        stop.rule.as_ref().is_some_and(|rule| rule.as_str().starts_with("secrets/env"))
+    });
+    stops
 }
 
 /// A read by the agent's own file tool.

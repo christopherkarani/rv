@@ -1493,3 +1493,165 @@ python3 -c 'import os;print(os.path.realpath(".env"))'
 xxd a.bin
 %%
 perl -pe 's/a/b/' ~/.zshrc -i
+%%
+gh pr merge 12 --merge && git push origin --delete feat/a
+%%
+gh pr merge 12 --squash && git checkout main && git pull && git push origin --delete feat/a
+%%
+test -z "$(git status --porcelain)" && git reset --hard
+%%
+[ -z "$(git status --porcelain)" ] && git reset --hard origin/main
+%%
+git diff --quiet HEAD && git reset --hard origin/main
+%%
+test -z "$(git -C ~/work/other status --porcelain)" && git -C ~/work/other reset --hard
+%%
+echo A=1 > /tmp/rv-none/.env && cat /tmp/rv-none/.env
+%%
+mkdir -p /tmp/rv-none && printf 'A=1\nB=2\n' > /tmp/rv-none/.env && cat /tmp/rv-none/.env
+%%
+d=$(mktemp -d); echo A=1 > $d/.env; cat $d/.env
+%%
+d=$(mktemp -d) && printf 'A=1\n' > "$d/.env" && cat "$d/.env" | head
+%%
+cat > /tmp/rv-none/.env <<'E'
+A=1
+E
+cat /tmp/rv-none/.env
+%%
+cat > /tmp/rv-none/.env <<'E'
+A=1
+E
+grep A /tmp/rv-none/.env
+%%
+cd /tmp/rv-none && echo A=1 > .env && cat .env
+%%
+source .env && psql "$DATABASE_URL" -c "select 1"
+%%
+set -a; . ./.env; set +a; psql "$DATABASE_URL" -At -c 'select count(*) from users' | head
+%%
+source .env && psql -d "$DATABASE_URL" -c "select 1"
+%%
+source .env && psql ${DATABASE_URL} -c "\\d"
+%%
+ls .env
+%%
+ls -la .env*
+%%
+realpath .env
+%%
+f=$(realpath .env); echo "$f"
+%%
+f=$(ls .env); test -f "$f" && echo yes
+%%
+if [ -n "$(git ls-files .env)" ]; then echo tracked; fi
+%%
+for f in $(ls .env*); do echo "$f"; done
+%%
+ls .env | xargs ls -la
+%%
+ls .env | xargs -n1 basename
+%%
+find . -name .env | xargs dirname
+%%
+cat $(ls .env.example)
+%%
+cat "$(realpath .env.example)"
+%%
+ls .env.example | xargs cat
+%%
+find . -name '.env.example' | xargs cat
+%%
+ls .env* | grep example | xargs cat
+%%
+ls .env* | grep -v '\.env$' | xargs cat
+%%
+cat $(dirname $(realpath .env))/package.json
+%%
+cd "$(dirname "$(realpath .env)")" && cat package.json
+%%
+ls .env | wc -l | xargs echo
+%%
+n=$(ls .env | wc -l); cat $n.txt
+%%
+f=$(ls .env); g=$(ls README.md); cat $g
+%%
+f=$(ls .env); f=$(ls README.md); cat $f
+%%
+ls .env; cat $(ls README.md)
+%%
+find . -name '*.ts' ! -name .env | xargs cat
+%%
+wc -l $(ls .env)
+%%
+grep -c = $(ls .env)
+%%
+git rm --cached $(git ls-files .env)
+%%
+git check-ignore $(ls .env)
+%%
+stat $(ls .env)
+%%
+docker run --env-file "$(realpath .env)" app
+%%
+node --env-file="$(realpath .env)" server.js
+%%
+vercel env pull
+%%
+vercel env pull .env.local
+%%
+echo .env | tee -a .gitignore | xargs echo
+%%
+echo .env >> .gitignore; cat .gitignore
+%%
+find . -name '.env*' | xargs ls -l
+%%
+find . -name .env -o -name '*.md' | head -5
+%%
+ls .env; ls src | xargs cat
+%%
+find . -name .env | sort; find src -name '*.ts' | xargs cat
+%%
+for f in $(ls .env*); do cut -d= -f1 "$f"; done
+%%
+ls .env | xargs cut -d= -f1
+%%
+ls .env | xargs sed 's/=.*/=/'
+%%
+ls .env | xargs -I{} sh -c "cut -d= -f1 {}"
+%%
+source "$(realpath .env)" && npm test
+%%
+set -a; . "$(realpath .env)"; set +a; npm test
+%%
+source "$(git rev-parse --show-toplevel)/.env" && npm test
+%%
+find . -name '.env*' | while read -r f; do awk -F= '{print $1}' "$f"; done
+%%
+gh pr merge 12 --merge && git push origin --delete refs/heads/feat/a
+%%
+gh pr merge 12 --squash && echo merged && git push origin --delete fix/release-notes
+%%
+source .env && echo "asking DATABASE_URL" && psql "$DATABASE_URL" -c "select 1"
+%%
+source .env && /opt/homebrew/bin/psql "$DATABASE_URL" -c "select 1"
+%%
+gh pr merge feat/a --squash && git push origin --delete feat/a
+%%
+gh pr merge 12 --squash -t "Ship it" && git checkout main && git pull --ff-only && git push origin --delete feat/a
+%%
+find . -name .env -prune -o -type f -print | xargs grep -n foo
+%%
+find . \( -name node_modules -o -name .env \) -prune -o -name '*.ts' -print | xargs cat
+%%
+cat $(find . -name .env -prune -o -name '*.md' -print)
+%%
+find . -path ./.env -prune -o -name '*.md' -print | xargs cat
+%%
+cat $(ls -I .env)
+%%
+for f in $(ls .env*); do echo "$f"; wc -l < "$f"; done
+%%
+cat $(ls .env.sample .env.example)
+%%
+ls .env* | grep -v '^\.env' | xargs cat

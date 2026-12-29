@@ -281,7 +281,8 @@ impl Here<'_> {
             }
             Act::Move if !self.is_ours(landing) && !landing.real.is_file() => {
                 let inside_home = places::is_in(place, home) && place.parent() != Some(home);
-                let stays = inside_home && !self.goes_into_temp();
+                let stays = inside_home
+                    && (!self.goes_into_temp() || is_part(landing, home) && !self.empties_temp());
                 (!stays).then(|| Why::Outside(act, place.clone()))
             }
             _ => None,
@@ -302,6 +303,18 @@ impl Here<'_> {
         };
         let home = &self.around.home;
         is_one(&landing.named, home) && is_one(&landing.real, &places::real(home))
+            || is_built(landing, home) && !self.is_filled(landing)
+    }
+
+    /// `mv ~/work/shop/src ~/work/shop/target/`: then not all in there was
+    /// built.
+    fn is_filled(&self, landing: &Landing) -> bool {
+        self.before.iter().any(|run| {
+            touches(run).iter().filter(|touch| touch.act == Act::Write).any(|touch| {
+                let places = landings(touch, run, self.call, self.around).unwrap_or_default();
+                places.iter().any(|it| it.named.starts_with(&landing.named))
+            })
+        })
     }
 
     /// Whether a place is in the project or a temporary folder, by its name
@@ -344,6 +357,22 @@ impl Here<'_> {
             places::of_word(&touch.word.text, self.run, self.call, self.around)
         });
         places.any(|place| places::depth_in_temp(&place).is_some())
+    }
+
+    /// `mv ~/work/shop/src /tmp/x && rm -rf /tmp/x`: what is set aside there
+    /// does not stay.
+    fn empties_temp(&self) -> bool {
+        let others = self.runs.iter().filter(|run| !std::ptr::eq(*run, self.run));
+        others.into_iter().any(|run| {
+            touches(run).iter().any(|touch| {
+                let goes = matches!(touch.act, Act::Wipe | Act::Delete | Act::Move);
+                let places = landings(touch, run, self.call, self.around);
+                goes && places.is_none_or(|places| {
+                    places.is_empty()
+                        || places.iter().any(|it| places::depth_in_temp(&it.named).is_some())
+                })
+            })
+        })
     }
 
     /// `rm -rf $X`, `rm -rf ~/work/$X`, and any folder after a `cd "$X"`,
@@ -673,6 +702,39 @@ impl Why {
         let instead = (!deletes_all).then(|| instead.to_owned());
         Stop { instead, yours_to_run, ..stop(rule, &harm, part) }
     }
+}
+
+/// `~/work/other/.build` with `Package.swift` beside it: the build makes it
+/// again. `build` and `dist` can be somebody's own.
+fn is_built(landing: &Landing, home: &Path) -> bool {
+    const BUILT: [(&str, &str); 3] =
+        [(".build", "Package.swift"), ("target", "Cargo.toml"), (".next", "package.json")];
+    let place = &landing.named;
+    let folder = place.parent().filter(|_| places::is_in(place, home) && !landing.sweeps);
+    let real = places::real(home);
+    // By way of a link it may be another folder.
+    let is_itself = place.strip_prefix(home).ok() == landing.real.strip_prefix(&real).ok();
+    is_itself
+        && folder.is_some_and(|folder| {
+            BUILT.iter().any(|(name, file)| {
+                place.file_name().is_some_and(|it| it == *name) && folder.join(file).is_file()
+            })
+        })
+}
+
+/// A part of a Git project in the home folder, and no project itself. It may
+/// be set aside in a temporary folder.
+fn is_part(landing: &Landing, home: &Path) -> bool {
+    let place = &landing.real;
+    let home = places::real(home);
+    let above = place.ancestors().skip(1).take_while(|above| **above != *home);
+    let is_in_one =
+        places::is_in(place, &home) && above.into_iter().any(|above| above.join(".git").exists());
+    is_in_one
+        && !landing.sweeps
+        && !place.iter().any(|part| part == ".git")
+        && place.exists()
+        && !places::holds_a_repository(place)
 }
 
 #[cfg(test)]

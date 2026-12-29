@@ -7,6 +7,11 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
 
 - Many rv programs can start at once on a Mac. macOS was then too busy to say
   which certificates it trusts, and rv gave up. Now rv waits for the answer.
+- More ordinary commands run: `git branch -D` when another branch keeps the
+  commits, `git reset --hard` right after a check that nothing is unsaved,
+  deleting the branch of a pull request right after `gh pr merge`, and deleting
+  the build folder of another project.
+- rv knows a `.env` file also when another command hands on its name.
 - rv sees in more ways that a script runs the text it is given.
 
 ## 0.4.0
