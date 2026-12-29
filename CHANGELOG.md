@@ -3,6 +3,12 @@
 Each version has a heading with its number alone, such as `## 0.4.0`.
 `release/notes.sh` takes the text below it for the page of the release.
 
+## Not out yet
+
+- Many rv programs can start at once on a Mac. macOS was then too busy to say
+  which certificates it trusts, and rv gave up. Now rv waits for the answer.
+- A script that cuts a text into words is no longer taken for one that runs it.
+
 ## 0.4.0
 
 rv is new from the ground up. It is written in Rust now: one small program, with
