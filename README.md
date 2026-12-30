@@ -76,6 +76,8 @@ your project in it.
   with stand-ins.
 - **Set up like home.** Your agent's theme and default model come along, and so do
   Pi packages from npm or Git.
+- **One home for each project.** An agent sees the chats of its own project alone. You
+  still sign in once for all of them.
 - **Browser included.** Agents with MCP can open and test pages. `rv browser` lets
   you watch or take over.
 
@@ -160,8 +162,8 @@ rv uninstall    # remove rv; your keys stay
 - **Some keys can get in.** rv finds keys by their name and shape and can miss one. A
   key committed to Git stays in the history that goes along.
 - **Pushes, uploads and API calls stay done.** Nothing can call them back.
-- **Boxes of the same agent share a home folder,** with its sign-in, settings and
-  chats. They protect your computer; they don't separate your projects.
+- **Boxes of the same agent share its sign-in.** Each project's box keeps its own chats
+  and settings, but what one box does to the sign-in, every project's box gets.
 
 [The full threat model →](ARCHITECTURE.md#12-what-it-protects-against-honestly)
 
