@@ -168,10 +168,12 @@ impl Start<'_> {
             homes::share_sign_ins(self.paths, self.host, &made.home).map_err(at("Box"))?;
             packed.seat = Seat::take(self.paths, self.host, &made.home).map_err(at("Box"))?;
             packed.wrong.extend(made.put_aside.iter().flat_map(|aside| self.put_aside(aside)));
-            if let Some(aside) = made.put_aside.as_ref().filter(|_| self.host == Host::Opencode) {
+            if self.host == Host::Opencode
+                && let Some(aside) = homes::opencode_aside(self.paths)
+            {
                 // Only for a moment: its sign-ins go to every project.
                 let _ = std::fs::create_dir_all(run.folder().join("talk"));
-                let _ = rv_box::before::lend(aside, &run.talk());
+                let _ = rv_box::before::lend(&aside, &run.talk());
             }
             Ok((packed, made, turn))
         });

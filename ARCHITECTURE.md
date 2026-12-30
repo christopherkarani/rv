@@ -490,10 +490,11 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    chats. So rv in the box moves their rows, by SQL alone and never asking for
    a value, into a small file that every home shares (`sign_ins.py`): the
    newer rows come in before OpenCode starts and go out when it ends, and a
-   sign-out goes everywhere. No chat goes into that file. The database of the
-   home from before lies in the first OpenCode box's notes for a moment, so
-   that its sign-ins come along; rv outside takes it away before the agent
-   may start (`before.rs`).
+   sign-out goes everywhere. No chat goes into that file. In a new project
+   OpenCode makes its database first, so that it starts signed in there too.
+   Until a box has shared any, the database of the home from before lies in the
+   notes of an OpenCode box while it starts, so that its sign-ins come along; rv
+   outside takes it away before the agent may start (`before.rs`).
    Programs that it would get at its first start, as Pi does, come before it
    starts. rv never reads the login, and the guard stops agents outside from
    reading it.
@@ -517,7 +518,7 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    is where OpenCode keeps things by itself. A second box beside it gets its own database,
    which begins as a copy, with the chats and the sign-ins; rv copies the file
    and looks at neither. After that the two are apart: a sign-in with `/connect`
-   in one is not in the other, but Claude's is. A box takes the first free seat
+   in one is in the other at its next start, and Claude's is at once. A box takes the first free seat
    of its project. A chat that was at work when its box ended waits for the
    person.
    Codex has seats too, for its databases: two boxes damaged them within a

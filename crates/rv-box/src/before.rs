@@ -2,10 +2,11 @@
 //!
 //! OpenCode keeps its own sign-ins in its database, with the chats. When the
 //! one home of earlier rv goes aside, its chats must reach no box, but its
-//! sign-ins should reach every project. So the first OpenCode box after that
-//! gets the database for a moment, under another name in its notes: rv in
-//! there takes the sign-in rows out of it by SQL before OpenCode starts, and
-//! the rv outside takes the database away again before the agent may start.
+//! sign-ins should reach every project. So until a box has shared them, an
+//! OpenCode box gets the database for a moment, under another name in its
+//! notes: rv in there takes the sign-in rows out of it by SQL before OpenCode
+//! starts, and the rv outside takes the database away again before the agent
+//! may start.
 //! rv out here only gives the file another name; it opens nothing in it.
 
 use std::os::fd::OwnedFd;

@@ -230,9 +230,27 @@ fn a_sign_in_behind_a_link_is_not_taken_and_nothing_outside_changes() {
 }
 
 #[test]
-fn opencode_shares_only_claudes_sign_in() {
-    assert_eq!(sign_in_files(Host::Opencode), [SIGN_IN]);
+fn opencode_shares_its_sign_ins_and_not_its_chats() {
+    assert_eq!(sign_in_files(Host::Opencode), [OPENCODE_SIGN_INS, SIGN_IN]);
     assert_eq!(sign_in_files(Host::Codex), [".codex/auth.json"]);
+}
+
+#[test]
+fn opencode_brings_its_sign_ins_from_before_until_a_box_shared_some() {
+    let (_home, paths) = world();
+    assert_eq!(opencode_aside(&paths), None);
+    for chats in ["the first ones", "the last ones"] {
+        put(&before(&paths, Host::Opencode).join(".local/share/opencode/opencode.db"), chats);
+        home(&paths, Host::Opencode, Path::new("/shop")).unwrap();
+    }
+    let last = paths.boxes().join("home-before/opencode-2");
+    // A start that failed did not use it up.
+    assert_eq!(opencode_aside(&paths), Some(last.clone()));
+    assert_eq!(opencode_aside(&paths), Some(last));
+    let made = home(&paths, Host::Opencode, Path::new("/site")).unwrap();
+    put(&made.home.join(OPENCODE_SIGN_INS), "what a box took out of it");
+    share_sign_ins(&paths, Host::Opencode, &made.home).unwrap();
+    assert_eq!(opencode_aside(&paths), None);
 }
 
 fn old_home(paths: &Paths) -> PathBuf {

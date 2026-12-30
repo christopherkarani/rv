@@ -108,13 +108,17 @@ fn sign_ins(paths: &Paths, host: Host) -> PathBuf {
     shared(paths, host).join("sign-in")
 }
 
-/// The files below a home that an agent keeps its sign-ins in. OpenCode keeps
-/// its own together with its chats, so only Claude's, which it runs through,
-/// is shared.
+/// OpenCode's own sign-ins, below its home. It keeps them together with its
+/// chats, so rv in the box puts them in this file of their own.
+pub const OPENCODE_SIGN_INS: &str = ".local/share/opencode/sign-ins.db";
+
+/// The files below a home that an agent keeps its sign-ins in. OpenCode has
+/// Claude's too, which it runs through.
 fn sign_in_files(host: Host) -> Vec<&'static str> {
     let mut files: Vec<&str> =
         crate::agent(host).and_then(|agent| agent.sign_in).into_iter().collect();
     if host == Host::Opencode {
+        files.push(OPENCODE_SIGN_INS);
         files.extend(crate::agent(Host::Claude).and_then(|agent| agent.sign_in));
     }
     files
@@ -230,12 +234,8 @@ fn from_before(paths: &Paths, host: Host) -> Result<Option<PathBuf>> {
     }
     let aside_in = paths.boxes().join("home-before");
     private_folder(&aside_in).map_err(Error::file("Making", &aside_in))?;
-    let mut aside = aside_in.join(host.word());
-    let mut number = 2;
-    while aside.symlink_metadata().is_ok() {
-        aside = aside_in.join(format!("{}-{number}", host.word()));
-        number += 1;
-    }
+    let is_free = |aside: &PathBuf| aside.symlink_metadata().is_err();
+    let aside = asides(paths, host).find(is_free).unwrap_or_else(|| aside_in.join(host.word()));
     std::fs::rename(&old, &aside).map_err(Error::file("Moving", &old))?;
     // Its sign-in is the shared one now: no copy of it waits in there.
     for file in sign_in_files(host) {
@@ -251,6 +251,26 @@ fn from_before(paths: &Paths, host: Host) -> Result<Option<PathBuf>> {
         }
     }
     Ok(Some(aside))
+}
+
+/// The names of homes that went aside, whether or not they are there.
+fn asides(paths: &Paths, host: Host) -> impl Iterator<Item = PathBuf> {
+    let folder = paths.boxes().join("home-before");
+    (1..).map(move |number: usize| match number {
+        1 => folder.join(host.word()),
+        _ => folder.join(format!("{}-{number}", host.word())),
+    })
+}
+
+/// The home from before whose own sign-ins of OpenCode reached no project yet,
+/// see [`crate::before`]. Once any were shared, those are the newer ones, and
+/// one that a person signed out of does not come back.
+#[must_use]
+pub fn opencode_aside(paths: &Paths) -> Option<PathBuf> {
+    let shared = sign_ins(paths, Host::Opencode).join(OPENCODE_SIGN_INS);
+    let is_there = |aside: &PathBuf| aside.symlink_metadata().is_ok();
+    let last = || asides(paths, Host::Opencode).take_while(is_there).last();
+    shared.symlink_metadata().is_err().then(last).flatten()
 }
 
 /// Brings the newest sign-in of all the agent's homes to the shared place,

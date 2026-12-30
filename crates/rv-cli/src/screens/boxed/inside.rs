@@ -189,7 +189,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
     guard(host)?;
     if host == Host::Opencode {
         seat::settle(&paths);
-        seat::bring_sign_ins(&paths, &talk.opencode_before());
+        seat::bring_sign_ins(&paths, &program(&paths, agent), &talk.opencode_before());
         seat::gather_models(&paths);
     }
     let mut seen = look_in_box(host, &paths, talk.look().as_deref())?;
