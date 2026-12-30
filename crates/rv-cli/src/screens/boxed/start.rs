@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rv_box::engine::{self, Boot, Engine, Size, Who};
+use rv_box::homes;
 use rv_box::ports::{self, Ports};
 use rv_box::run::{self, Record, Run};
 use rv_box::seat::Seat;
@@ -161,13 +162,15 @@ impl Start<'_> {
         let whole = self.stage.whole("Box", "Starting the box");
         let run = Run::begin(self.paths).map_err(at("Box"))?;
         let ready = self.prepare(&run, &engine, has_engine).and_then(|mut packed| {
-            let home = run::home(self.paths, self.host).map_err(at("Box"))?;
+            let made = homes::home(self.paths, self.host, self.project).map_err(at("Box"))?;
             // Held until the agent can draw.
-            let turn = self.turn_to_start(&home)?;
-            packed.seat = Seat::take(self.paths, self.host, self.project).map_err(at("Box"))?;
-            Ok((packed, turn))
+            let turn = self.turn_to_start(&made.home)?;
+            homes::share_sign_ins(self.paths, self.host, &made.home).map_err(at("Box"))?;
+            packed.seat = Seat::take(self.paths, self.host, &made.home).map_err(at("Box"))?;
+            packed.wrong.extend(made.put_aside.iter().flat_map(|aside| self.put_aside(aside)));
+            Ok((packed, made, turn))
         });
-        let (packed, _turn) = match ready {
+        let (packed, made, _turn) = match ready {
             Ok(ready) => ready,
             Err(why) => {
                 let _ = run.done();
@@ -175,7 +178,13 @@ impl Start<'_> {
             }
         };
         let says = packed.says.clone();
-        let (started, signed_in) = self.boot(run, engine, packed, size, whole.as_ref())?;
+        let (started, signed_in) =
+            self.boot(run, engine, packed, &made.home, size, whole.as_ref())?;
+        if made.fills_programs {
+            // The agent has not run yet: only its installer wrote there. Without
+            // them the next project's box installs it too.
+            let _ = homes::keep_programs(self.paths, self.host, &made.home);
+        }
         drop(whole);
         let mut facts = vec!["micro-VM".to_owned()];
         facts.extend(says);
@@ -190,6 +199,16 @@ impl Start<'_> {
         let place = look::place(&self.project.join(self.start_in), self.paths.home());
         self.stage.title(&format!("{} · {place}", self.agent.program));
         Ok(started)
+    }
+
+    /// `◐ Home      Chats from earlier boxes are in ~/.rv/box/home-before/claude.`
+    fn put_aside(&self, aside: &Path) -> Vec<String> {
+        let place = look::place(aside, self.paths.home());
+        let text = format!(
+            "Each project's box has a home of its own now. Chats from earlier boxes are kept \
+             in {place}, where no box sees them."
+        );
+        look::lines(Mark::Partly, "Home", &text)
     }
 
     /// `rv claude · 41%`, for a person who does something else meanwhile.
@@ -403,6 +422,7 @@ impl Start<'_> {
         run: Run,
         engine: Engine,
         mut packed: Packed,
+        home: &Path,
         size: Size,
         whole: Option<&Row>,
     ) -> Step<(Started, bool)> {
@@ -414,6 +434,7 @@ impl Start<'_> {
             copy,
             keys,
             seat: packed.seat.as_ref().map(|seat| seat.number),
+            home: Some(home.to_owned()),
         };
         let step = self.stage.step("Box", "Starting the micro-VM");
         let recorder = Recorder::new(self.paths, Some(self.host), Some(self.project.to_owned()))
@@ -451,8 +472,8 @@ impl Start<'_> {
         }
     }
 
-    /// All boxes of an agent share its home. One start at a time installs the
-    /// agent there and writes its settings.
+    /// One start of an agent at a time installs it and writes its settings,
+    /// and shares its sign-in.
     fn turn_to_start(&self, home: &Path) -> Step<File> {
         let program = home.join(".local/bin").join(self.agent.program);
         let at_start = format!("start-{}", self.host.word());
@@ -485,7 +506,7 @@ impl Start<'_> {
         size: Size,
         calls: &Arc<Mutex<Calls>>,
     ) -> Result<(Child, Watcher, Doors)> {
-        let home = &run::home(self.paths, self.host)?;
+        let home = &record.home(self.paths);
         let folder = run.folder().to_owned();
         let loans = packed.kept.clone().and(packed.in_files.iter().cloned()).told(move |now| {
             // Without it only a list of what is open is a little old.
@@ -611,7 +632,7 @@ impl Start<'_> {
                             _ if signed_in => "signed in",
                             Host::Antigravity => "uses the API key of this project",
                             // It has models that need none.
-                            Host::Opencode => "signs in with /connect · every box shares it",
+                            Host::Opencode => "signs in with /connect · once in each project",
                             _ => "asks you to sign in once · every box shares it",
                         });
                     }

@@ -14,9 +14,11 @@ pub(super) use browser::get_for_a_person;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use rv_box::engine::Engine;
+use rv_box::homes;
 use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Quiet, Terminal};
 use rv_core::{Error, Host, Paths, Result};
@@ -38,6 +40,9 @@ use start::{NotStarted, Start};
 /// types these.
 pub(crate) const INSIDE: &str = "box-inside";
 pub(crate) const WATCH: &str = "box-watch";
+
+/// How often a running box's sign-in is made the same as every project's.
+const KEEPS_SIGN_IN: Duration = Duration::from_secs(5);
 
 const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
 pub(super) const THIS_COMPUTER: &str =
@@ -111,7 +116,8 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
         terminal.show_cursor();
     }
     let _ = started.run.talk().go();
-    let status = started.child.wait();
+    let home = started.record.home(paths);
+    let status = keeping_sign_in(host, &home, paths, || started.child.wait());
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
@@ -121,6 +127,28 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     stage.title(&place);
     end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
+}
+
+/// While the box runs, its sign-in and every other project's stay one: an
+/// agent that renews it gives the new one to the rest.
+fn keeping_sign_in<T>(host: Host, home: &Path, paths: &Paths, runs: impl FnOnce() -> T) -> T {
+    let (is_over, wakes) = (Mutex::new(false), Condvar::new());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut over = is_over.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*over {
+                let _ = homes::keep_sign_ins(paths, host, home);
+                let waited = wakes.wait_timeout(over, KEEPS_SIGN_IN);
+                over = waited.unwrap_or_else(PoisonError::into_inner).0;
+            }
+            // What the agent renewed last.
+            let _ = homes::keep_sign_ins(paths, host, home);
+        });
+        let ended = runs();
+        *is_over.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        wakes.notify_all();
+        ended
+    })
 }
 
 /// The nearest folder at or above this one with a repository in it, and

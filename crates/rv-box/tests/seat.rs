@@ -16,42 +16,38 @@ fn number(seat: Option<&Seat>) -> u32 {
 }
 
 #[test]
-fn every_open_box_has_its_own_and_a_project_comes_back_to_it() {
+fn every_open_box_of_a_project_has_its_own() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::at(home.path().join(".rv"), home.path());
-    let take = |project: &str| Seat::take(&paths, Host::Opencode, Path::new(project)).unwrap();
-    let shop = take("/shop");
-    let site = take("/site");
-    assert_eq!([number(shop.as_ref()), number(site.as_ref())], [1, 2]);
-    assert_eq!(number(take("/shop").as_ref()), 3);
-    assert!(shop.unwrap().environment().is_empty());
-    let said = format!("{:?}", site.as_ref().unwrap().environment());
+    let take = |home: &str| Seat::take(&paths, Host::Opencode, Path::new(home)).unwrap();
+    let shop = take("/homes/opencode/shop-1");
+    let again = take("/homes/opencode/shop-1");
+    assert_eq!([number(shop.as_ref()), number(again.as_ref())], [1, 2]);
+    assert!(shop.as_ref().unwrap().environment().is_empty());
+    let said = format!("{:?}", again.as_ref().unwrap().environment());
     assert!(said.contains("opencode-2.db") && said.contains("state/opencode-2"), "{said}");
-    drop(site);
-    // The chats of a project are where they were, with others free too.
-    assert_eq!(number(take("/site").as_ref()), 2);
-    assert_eq!(number(take("/shop").as_ref()), 1);
-    assert_eq!(number(take("/new").as_ref()), 1);
-    assert!(Seat::take(&paths, Host::Claude, Path::new("/shop")).unwrap().is_none());
+    // Another project's home has seats of its own.
+    assert_eq!(number(take("/homes/opencode/site-2").as_ref()), 1);
+    drop(shop);
+    assert_eq!(number(take("/homes/opencode/shop-1").as_ref()), 1);
+    drop(again);
+    assert_eq!(number(take("/homes/opencode/shop-1").as_ref()), 1);
+    assert!(Seat::take(&paths, Host::Claude, Path::new("/homes/claude/shop-1")).unwrap().is_none());
 }
 
 #[test]
 fn codex_and_opencode_have_their_own() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::at(home.path().join(".rv"), home.path());
-    let take = |host, project: &str| Seat::take(&paths, host, Path::new(project)).unwrap();
-    let opencode = take(Host::Opencode, "/shop");
-    let first = take(Host::Codex, "/site");
-    let second = take(Host::Codex, "/shop");
+    let take = |host, home: &str| Seat::take(&paths, host, Path::new(home)).unwrap();
+    let opencode = take(Host::Opencode, "/h/shop-1");
+    let first = take(Host::Codex, "/h/shop-1");
+    let second = take(Host::Codex, "/h/shop-1");
     assert_eq!([number(first.as_ref()), number(second.as_ref())], [1, 2]);
     assert!(first.as_ref().unwrap().environment().is_empty());
     let said = second.as_ref().unwrap().environment();
     let folder = OsString::from("/home/rv/.codex/seat-2");
     assert_eq!(said, [("CODEX_SQLITE_HOME".to_owned(), folder)]);
-    drop((first, second));
-    assert_eq!(number(take(Host::Codex, "/shop").as_ref()), 2);
-    // The same project has another number with the other agent.
-    assert_eq!(number(take(Host::Opencode, "/shop").as_ref()), 2);
     drop(opencode);
-    assert_eq!(number(take(Host::Opencode, "/shop").as_ref()), 1);
+    assert_eq!(number(take(Host::Opencode, "/h/shop-1").as_ref()), 1);
 }

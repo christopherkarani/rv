@@ -88,10 +88,15 @@ impl World {
         self
     }
 
+    /// Claude's home in the boxes of the project.
+    pub fn agent_home(&self) -> PathBuf {
+        let paths = rv_core::Paths::at(self.home.path().join(".rv"), self.home.path());
+        rv_box::homes::home(&paths, rv_core::Host::Claude, &self.shop("")).unwrap().home
+    }
+
     /// What the agent does in the box: lines for a shell.
     pub fn agent(&self, script: &str) {
-        let paths = rv_core::Paths::at(self.home.path().join(".rv"), self.home.path());
-        let home = rv_box::run::home(&paths, rv_core::Host::Claude).unwrap();
+        let home = self.agent_home();
         // rv asks which Claude it is before it writes Claude's settings.
         let version = "[ \"$1\" != --version ] || exec echo '2.1.358 (Claude Code)'";
         program(&home.join(".local/bin/claude"), &format!("#!/bin/bash\n{version}\n{script}\n"));

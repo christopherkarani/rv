@@ -42,8 +42,8 @@ pub(crate) fn is_inside(paths: &Paths) -> bool {
 /// What says which box this is, to every program in it.
 pub(super) const NAME_INSIDE: &str = "RV_BOX";
 
-/// The name of the box this rv is in. All boxes of an agent share one home
-/// and write into one log, and this tells their lines apart.
+/// The name of the box this rv is in. The boxes of an agent in one project
+/// share a home and write into one log, and this tells their lines apart.
 pub(crate) fn name_of_this(paths: &Paths) -> Option<String> {
     let name = std::env::var(NAME_INSIDE).ok().filter(|_| is_inside(paths))?;
     is_id(&name).then_some(name)
@@ -61,7 +61,7 @@ const PORT: u16 = 7070;
 pub(in crate::screens) const MOST_STOPS: usize = 100;
 
 /// Codex shares a program in the background among its windows, and writes down
-/// in its home where that one is. All boxes share the home, and another box is
+/// in its home where that one is. Boxes of a project share the home, and another box is
 /// another computer: a second Codex there did not start. A Codex that does not
 /// know the setting yet passes over it here, but in the computer's settings it
 /// would not start because of it.

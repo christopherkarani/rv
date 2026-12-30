@@ -125,7 +125,7 @@ fn an_agent_in_a_box_is_seen_at_work() {
     // Counted while it works, and nothing is home yet.
     terminal.wait_for("1 file");
     assert!(!world.shop("new.txt").exists());
-    std::fs::write(world.boxes("home/claude/go"), "").unwrap();
+    std::fs::write(world.agent_home().join("go"), "").unwrap();
     assert!(agent.wait().unwrap().success());
     terminal.wait_for("Nothing is running.");
     wait_for("the file", || world.shop("new.txt").exists());
@@ -160,6 +160,6 @@ fn the_browser_of_a_box_opens_beside_it() {
     assert_eq!(terminal.end().1, 0);
     // The agent goes on without its watcher.
     assert!(agent.try_wait().unwrap().is_none());
-    std::fs::write(world.boxes("home/claude/go"), "").unwrap();
+    std::fs::write(world.agent_home().join("go"), "").unwrap();
     assert!(agent.wait().unwrap().success());
 }
