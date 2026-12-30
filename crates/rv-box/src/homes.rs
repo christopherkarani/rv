@@ -10,7 +10,8 @@
 //! - The agent's sign-in, so that a person signs in once. rv never opens it:
 //!   it gives the same file other names. When an agent swaps the file for a
 //!   new one, as it does when it renews the sign-in, the newer one becomes the
-//!   shared one. What a box writes there, every project's box uses.
+//!   shared one. What a box writes there, every project's box uses. When an
+//!   agent takes it away, as `/logout` does, it goes away in every project.
 //! - The programs the agent installed, so that a new project does not get them
 //!   again. They are copied into a new home, never shared: what a box changes
 //!   in its programs stays in that project.
@@ -264,47 +265,141 @@ pub fn share_sign_ins(paths: &Paths, host: Host, home: &Path) -> Result<()> {
             share_from(paths, host, &other)?;
         }
     }
-    keep_sign_ins(paths, host, home)
-}
-
-/// Makes this home's sign-in and the shared one the same file, whichever is
-/// newer. Again and again while a box runs, and at its end.
-///
-/// # Errors
-///
-/// When rv's own folder cannot be written.
-pub fn keep_sign_ins(paths: &Paths, host: Host, home: &Path) -> Result<()> {
-    each_sign_in(paths, host, home, true)
+    for file in sign_in_files(host) {
+        make_one(paths, host, home, file, true)?;
+    }
+    Ok(())
 }
 
 /// Only from a home to the shared place.
 fn share_from(paths: &Paths, host: Host, home: &Path) -> Result<()> {
-    each_sign_in(paths, host, home, false)
-}
-
-fn each_sign_in(paths: &Paths, host: Host, home: &Path, both_ways: bool) -> Result<()> {
-    let folder = sign_ins(paths, host);
     for file in sign_in_files(host) {
-        let (below, name) = split(file);
-        let store = folder.join(below);
-        private_folder(&store).map_err(Error::file("Making", &store))?;
-        let store = open_dir(&store).map_err(Error::file("Opening", &store))?;
-        // A home whose folder is a link, or not there, has none to give.
-        let Ok(Some(at)) = open_below(home, below, both_ways) else { continue };
-        let (here, there) = (look(&at, name), look(&store, name));
-        let gives = match (&here, &there) {
-            (Some(here), Some(there)) if same(here, there) => continue,
-            (Some(here), Some(there)) => is_newer(here, there),
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        if gives {
-            let _ = link(&at, &store, name);
-        } else if both_ways && there.is_some() {
-            let _ = link(&store, &at, name);
-        }
+        make_one(paths, host, home, file, false)?;
     }
     Ok(())
+}
+
+/// The sign-ins of one home while its box runs.
+#[derive(Debug)]
+pub struct SignIns<'a> {
+    paths: &'a Paths,
+    host: Host,
+    home: &'a Path,
+    seen: Vec<Seen>,
+}
+
+#[derive(Debug)]
+struct Seen {
+    file: &'static str,
+    /// What this home and the shared place had in common at the last look.
+    shared: Option<Stat>,
+    /// It was gone from this home at the last look.
+    is_gone: bool,
+}
+
+impl<'a> SignIns<'a> {
+    /// Looks for the first time, before the agent starts.
+    #[must_use]
+    pub fn of(paths: &'a Paths, host: Host, home: &'a Path) -> Self {
+        let seen = sign_in_files(host).into_iter();
+        let seen = seen.map(|file| Seen { file, shared: None, is_gone: false }).collect();
+        let mut all = Self { paths, host, home, seen };
+        all.keep(false);
+        all
+    }
+
+    /// Makes this home's sign-in and the shared one the same file, whichever
+    /// is newer. Again and again while a box runs, and once when it `is_over`.
+    ///
+    /// One that the agent took away, as `/logout` does, goes away in every
+    /// project. An agent that renews may take the old one away first, so it
+    /// has to be gone twice.
+    pub fn keep(&mut self, is_over: bool) {
+        for seen in &mut self.seen {
+            let is_gone = seen.shared.is_some_and(|was| {
+                is_taken_away(self.paths, self.host, self.home, seen.file, &was)
+            });
+            if !is_gone {
+                seen.is_gone = false;
+                // It is tried again at the next look.
+                seen.shared =
+                    make_one(self.paths, self.host, self.home, seen.file, true).unwrap_or(None);
+            } else if seen.is_gone || is_over {
+                if let Some(was) = seen.shared.take() {
+                    sign_out(self.paths, self.host, seen.file, &was);
+                }
+                seen.is_gone = false;
+            } else {
+                seen.is_gone = true;
+            }
+        }
+    }
+}
+
+/// Whether a home lost the sign-in that it had in common with the shared
+/// place, and nobody has a newer one.
+fn is_taken_away(paths: &Paths, host: Host, home: &Path, file: &str, was: &Stat) -> bool {
+    let (below, name) = split(file);
+    let there = open_dir(&sign_ins(paths, host).join(below)).ok();
+    let is_there = there.and_then(|store| look(&store, name)).is_some_and(|now| same(&now, was));
+    let is_here = match open_below(home, below, false) {
+        Ok(Some(at)) => rustix::fs::statat(&at, name, AtFlags::SYMLINK_NOFOLLOW).is_ok(),
+        Ok(None) => false,
+        // Something else is in its place.
+        Err(_) => true,
+    };
+    is_there && !is_here
+}
+
+/// Takes a sign-in away everywhere: what is not newer than it is the same one
+/// from before it was renewed.
+fn sign_out(paths: &Paths, host: Host, file: &str, was: &Stat) {
+    let (below, name) = split(file);
+    let from = |folder: &Path| {
+        if let Ok(Some(at)) = open_below(folder, below, false)
+            && look(&at, name).is_some_and(|here| !is_newer(&here, was))
+        {
+            let _ = rustix::fs::unlinkat(&at, name, AtFlags::empty());
+        }
+    };
+    let homes = all(paths, host);
+    homes.iter().for_each(|home| from(home));
+    from(&sign_ins(paths, host));
+    // Another box may have been given it meanwhile.
+    homes.iter().for_each(|home| from(home));
+}
+
+/// Gives a home and the shared place the newer of their two sign-ins, or with
+/// `both_ways` off only the shared place. What they have in common then.
+fn make_one(
+    paths: &Paths,
+    host: Host,
+    home: &Path,
+    file: &str,
+    both_ways: bool,
+) -> Result<Option<Stat>> {
+    let (below, name) = split(file);
+    let store = sign_ins(paths, host).join(below);
+    if !store.is_dir() {
+        private_folder(&store).map_err(Error::file("Making", &store))?;
+    }
+    let store = open_dir(&store).map_err(Error::file("Opening", &store))?;
+    // A home whose folder is a link, or not there, has none to give.
+    let Ok(Some(at)) = open_below(home, below, both_ways) else { return Ok(None) };
+    let (here, there) = (look(&at, name), look(&store, name));
+    let gives = match (&here, &there) {
+        (Some(here), Some(there)) if same(here, there) => return Ok(Some(*here)),
+        (Some(here), Some(there)) => is_newer(here, there),
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if gives {
+        let _ = link(&at, &store, name);
+    } else if both_ways && there.is_some() {
+        let _ = link(&store, &at, name);
+    }
+    let (here, there) = (look(&at, name), look(&store, name));
+    Ok(here.filter(|here| there.is_some_and(|there| same(here, &there))))
 }
 
 /// `(".claude", ".credentials.json")`
@@ -389,11 +484,11 @@ fn copy_out(from: &OwnedFd, to: &Path, depth: usize, count: &mut usize) -> io::R
         let name = OsStr::from_bytes(&name);
         let Ok(stat) = rustix::fs::statat(from, name, AtFlags::SYMLINK_NOFOLLOW) else { continue };
         let path = to.join(name);
-        let mode = stat.st_mode & 0o777;
         match FileType::from_raw_mode(stat.st_mode) {
             FileType::Directory => {
                 let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
                 let inner = rustix::fs::openat(from, name, flags, Mode::empty())?;
+                let mode = mode_of(&inner)?;
                 std::fs::create_dir(&path)?;
                 copy_out(&inner, &path, depth + 1, count)?;
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o700))?;
@@ -405,6 +500,7 @@ fn copy_out(from: &OwnedFd, to: &Path, depth: usize, count: &mut usize) -> io::R
                 if !file.metadata()?.is_file() {
                     continue;
                 }
+                let mode = file.metadata()?.permissions().mode() & 0o777;
                 let mut copy = File::create(&path)?;
                 io::copy(&mut file, &mut copy)?;
                 copy.set_permissions(std::fs::Permissions::from_mode(mode))?;
@@ -417,6 +513,12 @@ fn copy_out(from: &OwnedFd, to: &Path, depth: usize, count: &mut usize) -> io::R
         }
     }
     Ok(())
+}
+
+/// Who may do what with a folder, without the bits that lend its owner's rights.
+fn mode_of(folder: &OwnedFd) -> io::Result<u32> {
+    let folder = File::from(folder.try_clone()?);
+    Ok(folder.metadata()?.permissions().mode() & 0o777)
 }
 
 /// Copies rv's own programs into a new home. A Mac gives the copy the same

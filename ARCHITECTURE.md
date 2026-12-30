@@ -476,9 +476,9 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    read the chats of every other project. Two things are shared beside the
    homes. The sign-in: rv gives the same file a name in each home, and never
    opens it. An agent that renews its sign-in writes a new file; while its box
-   runs, rv gives that one to the shared place every few seconds, and from
-   there to the other boxes. So one sign-in covers every project, and a box
-   can also change it for every project. And the programs that the first box
+   runs, rv looks every second, gives that one to the shared place, and from
+   there to the other boxes. So one sign-in covers every project, and so does
+   signing out, and a box can also change it for every project. And the programs that the first box
    installed: rv keeps a copy right after the installer, before the agent
    runs, and a new home gets a copy of its own, so what a box changes in its
    programs stays in its project. rv follows no link in a home: a box wrote

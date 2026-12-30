@@ -33,6 +33,11 @@ fn renew(home: &Path, text: &str) {
     std::fs::rename(&half, home.join(SIGN_IN)).unwrap();
 }
 
+/// One look at the sign-in of a home whose box runs.
+fn keep(paths: &Paths, home: &Path) {
+    let _ = SignIns::of(paths, Host::Claude, home);
+}
+
 #[test]
 fn each_project_has_a_home_of_its_own() {
     let (_home, paths) = world();
@@ -110,14 +115,14 @@ fn one_sign_in_covers_every_project_and_stays_new() {
     let shop = home(&paths, Host::Claude, Path::new("/shop")).unwrap().home;
     let site = home(&paths, Host::Claude, Path::new("/site")).unwrap().home;
     put(&shop.join(SIGN_IN), "first");
-    keep_sign_ins(&paths, Host::Claude, &shop).unwrap();
+    keep(&paths, &shop);
     share_sign_ins(&paths, Host::Claude, &site).unwrap();
     assert_eq!(inode(&site.join(SIGN_IN)), inode(&shop.join(SIGN_IN)));
 
     // Renewed in one box: the others get the new one as they go on.
     renew(&site, "renewed");
-    keep_sign_ins(&paths, Host::Claude, &site).unwrap();
-    keep_sign_ins(&paths, Host::Claude, &shop).unwrap();
+    keep(&paths, &site);
+    keep(&paths, &shop);
     assert_eq!(std::fs::read_to_string(shop.join(SIGN_IN)).unwrap(), "renewed");
     assert_eq!(inode(&site.join(SIGN_IN)), inode(&shop.join(SIGN_IN)));
 
@@ -129,27 +134,95 @@ fn one_sign_in_covers_every_project_and_stays_new() {
 }
 
 #[test]
+fn signing_out_in_one_box_holds_for_every_project() {
+    let (_home, paths) = world();
+    let of = |project: &str| home(&paths, Host::Claude, Path::new(project)).unwrap().home;
+    let (shop, site, closed) = (of("/shop"), of("/site"), of("/closed"));
+    // Its box ended before the sign-in was renewed.
+    put(&closed.join(SIGN_IN), "old");
+    share_sign_ins(&paths, Host::Claude, &shop).unwrap();
+    renew(&shop, "renewed");
+    let mut in_shop = SignIns::of(&paths, Host::Claude, &shop);
+    let mut in_site = SignIns::of(&paths, Host::Claude, &site);
+    assert_eq!(std::fs::read_to_string(site.join(SIGN_IN)).unwrap(), "renewed");
+    assert_eq!(std::fs::read_to_string(closed.join(SIGN_IN)).unwrap(), "old");
+
+    // An agent may take the old one away before it writes the new one.
+    std::fs::remove_file(shop.join(SIGN_IN)).unwrap();
+    in_shop.keep(false);
+    in_site.keep(false);
+    assert!(site.join(SIGN_IN).exists() && !shop.join(SIGN_IN).exists());
+    renew(&shop, "again");
+    in_shop.keep(false);
+    in_site.keep(false);
+    assert_eq!(std::fs::read_to_string(site.join(SIGN_IN)).unwrap(), "again");
+
+    std::fs::remove_file(shop.join(SIGN_IN)).unwrap();
+    in_shop.keep(false);
+    in_shop.keep(false);
+    in_site.keep(false);
+    let is_out = || {
+        let next = of("/next");
+        share_sign_ins(&paths, Host::Claude, &next).unwrap();
+        [&shop, &site, &closed, &next].iter().all(|home| !home.join(SIGN_IN).exists())
+    };
+    assert!(is_out());
+
+    // Signing in again reaches the box that is open, and one that signs out
+    // as its last act is heard too.
+    put(&site.join(SIGN_IN), "another account");
+    in_site.keep(false);
+    in_shop.keep(false);
+    assert_eq!(std::fs::read_to_string(shop.join(SIGN_IN)).unwrap(), "another account");
+    std::fs::remove_file(shop.join(SIGN_IN)).unwrap();
+    in_shop.keep(true);
+    assert!(is_out());
+}
+
+#[test]
+fn a_home_that_cannot_take_the_sign_in_signs_nobody_out() {
+    let (home_folder, paths) = world();
+    let of = |project: &str| home(&paths, Host::Claude, Path::new(project)).unwrap().home;
+    let (shop, site) = (of("/shop"), of("/site"));
+    put(&shop.join(SIGN_IN), "signed in");
+    keep(&paths, &shop);
+    // Never there.
+    symlink(home_folder.path(), site.join(".claude")).unwrap();
+    let mut in_site = SignIns::of(&paths, Host::Claude, &site);
+    in_site.keep(false);
+    in_site.keep(true);
+    // There, and then something else in its place.
+    std::fs::remove_file(site.join(".claude")).unwrap();
+    in_site.keep(false);
+    std::fs::rename(site.join(".claude"), site.join("away")).unwrap();
+    symlink(home_folder.path(), site.join(".claude")).unwrap();
+    in_site.keep(false);
+    in_site.keep(true);
+    assert!(shop.join(SIGN_IN).exists());
+}
+
+#[test]
 fn a_sign_in_behind_a_link_is_not_taken_and_nothing_outside_changes() {
     let (home_folder, paths) = world();
     let outside = home_folder.path().join("real-claude");
     put(&outside.join(".credentials.json"), "the person's own");
     let shop = home(&paths, Host::Claude, Path::new("/shop")).unwrap().home;
     symlink(&outside, shop.join(".claude")).unwrap();
-    keep_sign_ins(&paths, Host::Claude, &shop).unwrap();
+    keep(&paths, &shop);
     assert!(!sign_ins(&paths, Host::Claude).join(SIGN_IN).exists());
 
     // Nor a sign-in that is itself a link.
     let site = home(&paths, Host::Claude, Path::new("/site")).unwrap().home;
     std::fs::create_dir_all(site.join(".claude")).unwrap();
     symlink(outside.join(".credentials.json"), site.join(SIGN_IN)).unwrap();
-    keep_sign_ins(&paths, Host::Claude, &site).unwrap();
+    keep(&paths, &site);
     assert!(!sign_ins(&paths, Host::Claude).join(SIGN_IN).exists());
 
     // With one shared, rv does not write it through the link.
     let blog = home(&paths, Host::Claude, Path::new("/blog")).unwrap().home;
     put(&blog.join(SIGN_IN), "the box's");
-    keep_sign_ins(&paths, Host::Claude, &blog).unwrap();
-    keep_sign_ins(&paths, Host::Claude, &shop).unwrap();
+    keep(&paths, &blog);
+    keep(&paths, &shop);
     assert_eq!(
         std::fs::read_to_string(outside.join(".credentials.json")).unwrap(),
         "the person's own"
