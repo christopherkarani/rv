@@ -1,67 +1,97 @@
 # rv
 
-rv runs your coding agent in its own box, and stops the commands you can't take
-back.
+**Give your agent its own computer. Keep yours.**
 
-An agent runs `rm -rf` one level too high, or `git reset --hard` over work you
-hadn't committed, or reads `.env` into a transcript. The usual answer is to sit
-there and approve every command. With rv there is nothing to approve: safe work
-runs, harmful commands stop, and what goes wrong can come back.
+Coding agents are most useful when they can install packages, run anything and use
+your keys. That is a lot to hand over on the machine you work on. `rv claude` starts
+the agent in its own micro-VM instead, on a copy of your project, with stand-ins for
+your keys. It works without permission prompts, and the changes come home when it
+ends.
 
-## Install
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/box-dark.svg">
+  <img src=".github/box-light.svg" width="860" alt="rv copies your project into a micro-VM, where the agent runs without permission prompts. The agent sees a stand-in for your Stripe key. Every connection goes through rv, which adds the real key only for api.stripe.com. Changes come home at the end.">
+</picture>
+
+- **Five agents.** `rv claude`, `rv codex`, `rv opencode`, `rv pi`,
+  `rv agy`.
+- **Your files stay yours.** The box can't see your home folder, your SSH keys or
+  your local network.
+- **Keys agents can use and never see.** rv adds the real one on the way to the API.
+- **One set of MCP servers.** Sign in once, use them from every MCP agent.
+- **Checks outside the box too.** rv stops commands like `rm -rf ~` and
+  `git reset --hard` in ten agents.
+- **Small and local.** Written in Rust. No daemon, no Docker, no account.
+
+## Quickstart
 
 ```sh
 curl -fsSL https://rykanv.com/install | sh
+
+cd your-project
+rv claude            # or codex, opencode, pi, agy
 ```
 
-Then, in your project:
+Claude Code opens inside a micro-VM. Sign in once; the next box remembers. Quit as
+usual, and its work is in your project. A session might end like this:
 
-```sh
-rv claude
+```text
+✓ rv claude is done  12 min                                    box stopped
+
+  Changed   6 files +61 −12  src/cart.ts · src/api.ts · README.md · …
+  Stopped   git push --force origin main
+  Held      .husky/pre-commit  in ~/.rv/held/38njr5sj49jq
+
+> Take it all back: rv undo
+> Let it in after all: rv held
 ```
 
-Claude Code opens in a small virtual machine, on a copy of your project. Sign in
-once, and every box after that is signed in. `rv codex`, `rv opencode`, `rv pi`
-and `rv agy` (Antigravity) work the same way.
+Prefer to work without a VM? Start your agent as usual. Setup has already hooked rv
+into it. Codex needs one more step: type `/hooks` and say yes to rv.
 
-rv runs on Macs with Apple Silicon and macOS 14 or later, and on Linux. A box on
-Linux needs KVM, and we have only tried boxes on Macs so far; everything else works
-without it. The installer only takes files that rv's release key signed.
+| | Micro-VM | Command checks and undo | Shared MCP servers |
+|---|:-:|:-:|:-:|
+| Claude Code, Codex, OpenCode, Antigravity | ✓ | ✓ | ✓ |
+| Pi | ✓ | ✓ | |
+| Cursor, Muse | | ✓ | ✓ |
+| Grok, Hermes, OpenClaw | | ✓ | |
+| Claude Desktop, VS Code, Windsurf, Gemini | | | ✓ |
 
-Have 0.3.3 or older? That rv was written in Swift. Take it off with `rv uninstall`
-first, and move rv.app from Applications to the Trash if you have it. Its code is at
-[christopherkarani/rykanv](https://github.com/christopherkarani/rykanv).
+**Requirements:** macOS 14+ on Apple Silicon, or Linux. The micro-VM needs KVM on
+Linux, and has only been tried on Macs so far.
 
 ## The box
 
-- **Your folder is copied, not shared.** The agent works on the copy. What a
-  build makes again, such as `node_modules`, stays out.
-- **Your keys stay outside.** Values in `.env` and files like it become stand-ins
-  in the copy. rv puts the real key into a request on its way to the one service
-  it belongs to.
-- **The box can't reach your computer or your network.** It reaches the internet,
-  through rv.
-- **It has a browser.** `rv browser` shows you what the agent sees, and lets you
-  take over.
-- **The work comes home when the agent ends.** `rv undo` takes all of it back. A
-  file that you changed meanwhile isn't overwritten: the box's version lands
-  beside it. Files that would run by themselves, such as Git hooks, wait for your
-  yes.
+`rv claude` starts a hardware-isolated VM with
+[microsandbox](https://github.com/superradcompany/microsandbox) and puts a copy of
+your project in it.
 
-It is a real virtual machine, run by
-[microsandbox](https://github.com/superradcompany/microsandbox). You need no
-Docker and no account. The first start downloads what it needs.
+- **Isolated.** Your files and your local network are out of reach. All traffic
+  leaves through rv.
+- **Conflicts keep your version.** If you and the agent changed the same
+  file, yours stays and the box's version lands beside it.
+- **Held at the door.** Git hooks, editor tasks and other files that run by
+  themselves wait for your yes.
+- **Keys swapped out.** rv replaces the keys it finds in `.env` and similar files
+  with stand-ins.
+- **Set up like home.** Your agent's theme and default model come along, and so do
+  Pi packages from npm or Git.
+- **Browser included.** Agents with MCP can open and test pages. `rv browser` lets
+  you watch or take over.
+
+[How a box works →](ARCHITECTURE.md#8-the-life-of-a-box)
 
 ## Keys
 
 ```sh
-rv keys add STRIPE_SECRET_KEY   # rv asks for the key, and it stays hidden
-rv run npm test                 # the program gets a stand-in
+rv keys add STRIPE_SECRET_KEY    # paste it once; it goes in your keychain
+rv run npm test                  # the tests get a stand-in
 ```
 
-What an agent can read, it can paste into a log or a commit. So the key stays in
-your Keychain, or in the keyring on Linux, and the agent only sees the stand-in.
-rv takes the real key out of whatever the service answers.
+Anything an agent can read can end up in a log, a commit or a chat. With rv, your
+code sees a stand-in with the same shape. Requests to Stripe carry the real key,
+requests to any other site carry the stand-in, and rv scrubs the key from the
+response.
 
 ## MCP servers
 
@@ -69,85 +99,83 @@ rv takes the real key out of whatever the service answers.
 rv mcp add linear
 ```
 
-Every agent on this computer has the server from then on, and none of them sees its
-key or sign-in. When a server changes what it tells your agents, the change waits
-until you accept it.
+Add a server once and every MCP agent has it, with the key and the sign-in kept in
+rv. If a server later changes its tool descriptions, agents keep the version you
+approved until you accept the new one.
 
-## Agents outside the box
+## Command checks
 
-Setup adds rv's hook to the agents you have: Claude Code, Codex, Cursor, OpenCode,
-Pi, Antigravity, Grok, Hermes, OpenClaw and Muse. From then on rv looks at a command
-before it runs. Most run. These stop:
-
-| | For example |
-|---|---|
-| Deleting your home folder or a disk | `rm -rf ~`, `find / -delete`, `dd of=/dev/disk2` |
-| Throwing away Git work | `git reset --hard`, `git clean -fd`, `git push --force` |
-| Running a download nobody has looked at | `curl https://… \| sh` |
-| Reading your keys | `cat .env`, `cat ~/.ssh/id_ed25519` |
-| Turning rv off | `rv uninstall`, writing in `~/.rv` |
-
-The agent gets the reason and a safer way:
+rv reads each command before it runs, in a box and outside one. That takes about 8 ms
+on a Mac.
 
 ```text
+$ git reset --hard origin/main
+
 ✕ rv stopped this · throws away changes you haven't committed
   git reset --hard origin/main
   Safer  git stash  (sets them aside; git stash pop brings them back)
 ```
 
-If you meant it, run it yourself in your own terminal. rv only stops agents.
+| Stops | For example |
+|---|---|
+| Wiping your home folder or a disk | `rm -rf ~`, `find / -delete`, `dd of=/dev/disk2` |
+| Losing Git work | `git reset --hard`, `git clean -fd`, `git push --force` |
+| Running an unseen download | `curl https://… \| sh` |
+| Reading keys | `cat .env`, `cat ~/.ssh/id_ed25519` |
+| Turning rv off | `rv uninstall`, writing in `~/.rv` |
 
-Before other commands delete or overwrite something, rv keeps a copy for 14 days:
+`rm -rf dist`, `npm install` and `git push` just run. rv understands the command,
+so `grep "rm -rf"` runs too. Meant to do it? Run it yourself: rv only stops agents.
 
-```sh
-rv undo
-```
+As a safety net, rv copies files before an agent's command deletes or overwrites
+them, up to 512 MB a command, and keeps the copies for up to 14 days. `rv undo` puts
+them back.
 
-Rules for Terraform, Kubernetes, Docker, AWS, Google Cloud, Azure, Pulumi, GitHub,
-GitLab and databases are there when you want them: `rv protect terraform`.
+**More rules, off by default:** Terraform, Kubernetes, Docker, AWS, Google Cloud,
+Azure, Pulumi, GitHub, GitLab and databases. Turn one on with
+`rv protect terraform`.
 
-## Every day
+## Commands
 
 ```sh
 rv              # who is guarded, and what happened today
-rv undo         # put back what an agent took away
+rv undo         # restore what an agent took away
 rv why          # why the last command was stopped
 rv log          # what your agents did
-rv doctor       # check that everything works
-rv upgrade      # get the newest rv; --undo goes back
-rv uninstall    # take rv off
+rv term         # all your agents in one window
+rv test "…"     # check a command without running it
+rv doctor       # find what's broken
+rv upgrade      # get the newest version; --undo goes back
+rv uninstall    # remove rv; your keys stay
 ```
 
-`rv upgrade` first asks the new version about the commands your agents ran last
-week, and shows you where it would answer differently.
+## Limits
 
-## What rv is not
+- **Command checks are a seatbelt.** They read commands, and a script can do things
+  its command line doesn't show. For a wall, use a box.
+- **Rules miss things.** rv will let some harmful commands through and stop a few
+  good ones. [Report either](https://github.com/christopherkarani/rv/issues).
+- **A box has internet access.** An agent in it can send your code out, and can use
+  a lent key for anything that key allows.
+- **Some keys can get in.** rv finds keys by their name and shape and can miss one. A
+  key committed to Git stays in the history that goes along.
+- **Pushes, uploads and API calls stay done.** Nothing can call them back.
+- **Boxes of the same agent share a home folder,** with its sign-in, settings and
+  chats. They protect your computer; they don't separate your projects.
 
-- **Not a wall, outside the box.** The hook reads commands. It doesn't see what a
-  script does once it runs, or what `npm install` starts. Use the box when that
-  matters.
-- **Not complete.** It will miss some harmful commands, and now and then stop one
-  you wanted. `rv test "<command>"` tells you what it would do.
-- **Not a way to call things back.** Pushes, uploads and calls to other services
-  stay done. In a box an agent can still use a key you lent it, for whatever that
-  key allows, and it can send your source code out.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) has the full list, in
-[section 12](ARCHITECTURE.md#12-what-it-protects-against-honestly).
+[The full threat model →](ARCHITECTURE.md#12-what-it-protects-against-honestly)
 
 ## Privacy
 
-rv decides everything on your computer. Commands, paths, names and keys never leave
-it.
+Every decision is made on your machine. A release build sends anonymous counts, such
+as installs, box starts and commands stopped per day. It never sends commands, paths,
+names or keys. [See every event](ARCHITECTURE.md#20-what-rv-sends-to-its-makers), or
+turn it off with `rv analytics off` or `DO_NOT_TRACK=1`. rv also checks GitHub for a
+new version once a day; `RV_NO_UPDATE_CHECK=1` stops that.
 
-A released rv sends anonymous counts: that an install started and at which step it
-ended, that rv was taken off, that a box started, and once a day how many commands ran
-and were stopped.
-[Section 20](ARCHITECTURE.md#20-what-rv-sends-to-its-makers) lists each of them.
-`rv analytics off` ends it, and so does `DO_NOT_TRACK=1`. `rv` also asks GitHub
-once a day whether there is a newer version; `RV_NO_UPDATE_CHECK=1` ends that.
+The installer verifies rv's release signature before it changes anything.
 
-## Build it yourself
+## Build from source
 
 You need a C compiler, Python 3 and [rustup](https://rustup.rs).
 
@@ -156,8 +184,13 @@ release/build.sh
 sh release/put-in.sh release/out/macos-arm64
 ```
 
-A build of your own sends nothing. To work on rv, run `cargo test --workspace`, and
-read [ARCHITECTURE.md](ARCHITECTURE.md) first.
+Your own builds send nothing. Contributing? Read
+[ARCHITECTURE.md](ARCHITECTURE.md), then run `cargo test --workspace`.
 
-rv is under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) names the work of
-others in this repository.
+**Upgrading from 0.3.3 or older?** That was
+[a separate Swift program](https://github.com/christopherkarani/rykanv). Run
+`rv uninstall` first, and move rv.app to the Trash if you have it.
+
+## License
+
+[Apache 2.0](LICENSE). [NOTICE](NOTICE) credits the open source rv builds on.
