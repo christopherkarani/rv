@@ -19,6 +19,7 @@ pub mod engine;
 pub mod fetch;
 mod hide;
 pub mod home;
+pub mod homes;
 pub mod journal;
 mod letters;
 mod mask;

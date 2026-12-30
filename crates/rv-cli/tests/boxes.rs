@@ -44,7 +44,7 @@ fn a_box_is_closed_from_another_window() {
     let world = World::new();
     world.agent("echo half > done.txt; touch \"$HOME/works\"; sleep 60");
     let rv = world.start();
-    wait_for("the agent", || world.boxes("home/claude/works").exists());
+    wait_for("the agent", || world.agent_home().join("works").exists());
 
     let (said, _, _) = screen(&world, world.home.path(), "box");
     assert!(said.contains("rv box  1 open"), "{said}");

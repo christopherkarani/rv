@@ -17,7 +17,7 @@ use jiff::{Timestamp, ToSpan as _};
 use rv_box::engine::Engine;
 use rv_box::home::Landed;
 use rv_box::journal::Journal;
-use rv_box::run::{self, AtWork, Away, Run};
+use rv_box::run::{AtWork, Away, Run};
 use rv_core::{Error, Host, Paths, Result};
 use rv_log::{Entry, Event};
 use serde_json::json;
@@ -81,7 +81,8 @@ struct Open {
 /// was before.
 #[derive(Default)]
 struct Looker {
-    journals: HashMap<Host, Journal>,
+    /// One for each home.
+    journals: HashMap<PathBuf, Journal>,
     /// The newest line of each box.
     last: HashMap<String, Entry>,
     /// The files each box changed so far, and when they were counted.
@@ -159,9 +160,19 @@ impl Looker {
             if of_host.is_empty() {
                 continue;
             }
-            let journal =
-                self.journals.entry(host).or_insert_with(|| Journal::of(run::home_of(paths, host)));
-            for line in months.iter().flat_map(|month| journal.look(month)) {
+            let mut homes: Vec<PathBuf> = of_host
+                .iter()
+                .filter_map(|one| one.at_work.as_ref().map(|work| work.record.home(paths)))
+                .collect();
+            homes.sort();
+            homes.dedup();
+            let mut lines = Vec::new();
+            for home in homes {
+                let journal =
+                    self.journals.entry(home.clone()).or_insert_with(|| Journal::of(home));
+                lines.extend(months.iter().flat_map(|month| journal.look(month)));
+            }
+            for line in lines {
                 let Ok(entry) = serde_json::from_slice::<Entry>(&line) else { continue };
                 // An older rv in a box names none, and then there must be one.
                 let id = match &entry.in_box {

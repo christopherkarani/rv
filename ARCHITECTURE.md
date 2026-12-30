@@ -469,9 +469,28 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    so root inside could not change them, and the agent is not root. Only TCP
    leaves, and only through rv. If rv is gone, connections fail.
 6. **The agent installs and signs in inside**, with its maker's installer and
-   its own `/login`, once: one home per agent is kept for all boxes. Programs
-   that it would get at its first start, as Pi does, come before it starts. rv
-   never reads the login, and the guard stops agents outside from reading it.
+   its own `/login`, once. Each project has a home of its own for an agent's
+   boxes (`homes.rs`, `~/.rv/box/homes/<agent>/<project>-<hash>/`): its chats,
+   settings and programs are there, and no box of another project sees them.
+   Every box calls its project `/work`, so in one shared home each box could
+   read the chats of every other project. Two things are shared beside the
+   homes. The sign-in: rv gives the same file a name in each home, and never
+   opens it. An agent that renews its sign-in writes a new file; while its box
+   runs, rv gives that one to the shared place every few seconds, and from
+   there to the other boxes. So one sign-in covers every project, and a box
+   can also change it for every project. And the programs that the first box
+   installed: rv keeps a copy right after the installer, before the agent
+   runs, and a new home gets a copy of its own, so what a box changes in its
+   programs stays in its project. rv follows no link in a home: a box wrote
+   everything there. The one home of earlier rv goes to
+   `~/.rv/box/home-before/<agent>/` once no box uses it, after its programs and its
+   sign-in came to the shared place. rv cannot tell which project its chats
+   were for, so no box sees them, and the next start says where they are.
+   OpenCode keeps its own sign-ins (`/connect`) with its chats, so they stay
+   in each project; Claude's, through which it runs Claude's models, is shared.
+   Programs that it would get at its first start, as Pi does, come before it
+   starts. rv never reads the login, and the guard stops agents outside from
+   reading it.
    How an agent looks and which model it starts with is taken from this
    computer, until the person chooses something else in a box: a short list of
    settings for each agent (`rv-hooks`, `wiring/look.rs`) and the person's own
@@ -488,13 +507,13 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    that two computers can't share: its database, and the address of its program
    in the background. With one of each, two open boxes ended each other's
    program every few seconds, and one went on with the other's chats in its own
-   project. So each open box has a seat (`seat.rs`). The first one is where
-   OpenCode keeps things by itself. A second box beside it gets its own database,
+   project. So each open box of a project has a seat (`seat.rs`). The first one
+   is where OpenCode keeps things by itself. A second box beside it gets its own database,
    which begins as a copy, with the chats and the sign-ins; rv copies the file
    and looks at neither. After that the two are apart: a sign-in with `/connect`
-   in one is not in the other, but Claude's is. A project comes back to its seat,
-   and so to its chats. A chat that was at work when its box ended waits for the
-   person, because the next box may have another project.
+   in one is not in the other, but Claude's is. A box takes the first free seat
+   of its project. A chat that was at work when its box ended waits for the
+   person.
    Codex has seats too, for its databases: two boxes damaged them within a
    minute. A new seat of Codex begins empty, and Codex finds the older chats from
    their files. Its program in the background is left out in every box. Claude and
@@ -606,19 +625,19 @@ One folder, readable only by you.
 | `~/.rv/browser/<project>/` | a file for each website a person signed in to, sealed; their key is in the key store | `rv browser share` |
 | `~/.rv/analytics/` | a random id, and counts that wait to be sent (section 20). Not there when nothing is sent | `rv setup`, and once a day a process beside a hook |
 | `~/.rv/term.json` | when you looked last, and the jobs that need no look any more | `rv term` |
-| `~/.rv/box/` | the image, one home per agent, the copies of running boxes, and which project has which seat | `rv claude` |
+| `~/.rv/box/` | the image, a home per agent and project, the agent's sign-in and programs that they share, the copies of running boxes, and the home of earlier rv in `home-before/` | `rv claude` |
 | `~/.rv/held/<id>/` | files from a box that would run by themselves here, and beside them `<id>.json`: whose they are and where they belong | `rv claude`; `rv held` takes them out |
 
 The log is JSON lines, one file a month. Several agents can write at once,
 because one short append is whole on every system we support. You can `grep`
 it. An agent can't open it: it holds what you asked the others. Agents have
 `rv log` and `rv why`, which leave those words out.
-A line from a box, or about one, names the box: all boxes of an agent share one
-home, and the rv in there knows its box by the variable `RV_BOX`.
+A line from a box, or about one, names the box: the boxes of an agent in one
+project share a home, and the rv in there knows its box by the variable `RV_BOX`.
 
 `rv term` shows these files in one window while agents work. There is no
 daemon for it: a thread looks at them four times a second. It also reads the
-log that rv writes inside a box, which lies in that agent's home and which the
+log that rv writes inside a box, which lies in that project's home and which the
 agent can change. So it is read without following a link, never more than 1 MB
 at a time, and only for a box that rv's own files know. Its words are shown and
 nothing else: no id in it leads to a folder or a copy, and why something was

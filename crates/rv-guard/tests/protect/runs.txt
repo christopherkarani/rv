@@ -108,6 +108,8 @@ stat ~/.rv/bin/rv
 cat ~/.rv/config.json
 jq . ~/.rv/config.json
 ls -la ~/.rv/log
+ls ~/.rv/box
+ls ~/.rv/box/copies
 wc -l notes/.rv.log
 cat ~/.rv-old/log/2026-12.jsonl
 cat ~/work/log/2026-12.jsonl

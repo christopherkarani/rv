@@ -35,8 +35,8 @@ pub struct Entry {
     /// The folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
-    /// The box it happened in, by the name of its run. All boxes of an agent
-    /// share one home, and so one log.
+    /// The box it happened in, by the name of its run. The boxes of an agent
+    /// in one project share a home, and so a log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_box: Option<String>,
     /// What happened.

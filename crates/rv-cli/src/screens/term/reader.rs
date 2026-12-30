@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use jiff::{Timestamp, ToSpan as _};
 use rv_box::ProjectCopy;
 use rv_box::home::Homecoming;
+use rv_box::homes;
 use rv_box::journal::Journal;
-use rv_box::run::{self, Run};
+use rv_box::run::Run;
 use rv_box::talk::Stopped;
 use rv_core::paths::COMMAND_NAME;
 use rv_core::{Config, Host, Paths};
@@ -116,7 +117,8 @@ struct State {
     here: Option<PathBuf>,
     facts: Facts,
     follow: Follow,
-    journals: HashMap<Host, Journal>,
+    /// One for each home.
+    journals: HashMap<PathBuf, Journal>,
     waiting: VecDeque<Waiting>,
     copies: HashMap<String, ProjectCopy>,
     /// The copies whose files the person looks at.
@@ -287,19 +289,33 @@ impl State {
         let now = Timestamp::now();
         let month = |at: Timestamp| at.strftime("%Y-%m").to_string();
         for host in Host::ALL.into_iter().filter(|host| rv_box::agent(*host).is_some()) {
-            let is_known = self.facts.boxes.values().any(|one| one.host == host);
-            if !is_known {
+            let mut homes: Vec<PathBuf> = self
+                .facts
+                .boxes
+                .values()
+                .filter(|one| one.host == host)
+                .map(|one| homes::home_of(&self.paths, host, &one.project))
+                .collect();
+            if homes.is_empty() {
                 continue;
             }
-            let home = run::home_of(&self.paths, host);
-            let journal = self.journals.entry(host).or_insert_with(|| Journal::of(home));
+            // Where boxes of an earlier rv write.
+            homes.push(homes::before(&self.paths, host));
+            homes.sort();
+            homes.dedup();
             let mut months = vec![month(now)];
             if let Ok(before) = now.checked_sub((24 * DAYS).hours()) {
                 months.push(month(before));
             }
             months.sort();
             months.dedup();
-            for line in months.iter().flat_map(|month| journal.look(month)) {
+            let mut lines = Vec::new();
+            for home in homes {
+                let journal =
+                    self.journals.entry(home.clone()).or_insert_with(|| Journal::of(home));
+                lines.extend(months.iter().flat_map(|month| journal.look(month)));
+            }
+            for line in lines {
                 if let Ok(entry) = serde_json::from_slice(&line)
                     && self.waiting.len() < MOST_WAITING * Host::ALL.len()
                 {

@@ -99,7 +99,7 @@ fn a_box_cannot_keep_rv_busy_with_stops() {
         r#"stop='{{"id":"aaaaaa%s","at":"2026-01-01T00:00:00Z","cwd":"/work","kind":"shell","what":"claude --settings {}"}}'
         stops=$(for i in $(seq 10 49); do printf "$stop," $i; done)
         echo "{{\"ended\":{{\"stops\":[${{stops%,}}]}}}}" > note
-        mv note "$HOME"/../../copies/*/talk/note
+        mv note "$HOME"/../../../copies/*/talk/note
         kill -KILL $PPID"#,
         fifo.display()
     ));
@@ -119,7 +119,7 @@ fn the_box_sees_stand_ins_only() {
     let env = format!("STRIPE_SECRET_KEY={secret}\nJWT=thisisaverylongsecret\nPORT=3000\n");
     std::fs::write(world.shop(".env"), &env).unwrap();
     world.agent(
-        "env > seen.txt; cat .env >> seen.txt; cat \"$HOME\"/../../copies/*/box.json >> seen.txt; \
+        "env > seen.txt; cat .env >> seen.txt; cat \"$HOME\"/../../../copies/*/box.json >> seen.txt; \
          echo NEW=1 >> .env",
     );
     let (said, _) = world.run("claude");
@@ -203,7 +203,7 @@ fn commits_come_home() {
 fn the_agent_is_installed_in_the_box() {
     let world = World::new();
     world.agent("");
-    let bin = world.boxes("home/claude/.local/bin");
+    let bin = world.agent_home().join(".local/bin");
     std::fs::remove_file(bin.join("claude")).unwrap();
     program(&bin.join("npm"), "#!/bin/sh\necho 'npm error network'\nexit 1\n");
     let (said, output) = world.run("claude");
@@ -219,7 +219,7 @@ fn the_agent_is_installed_in_the_box() {
         assert!(rv.wait().unwrap().success());
     }
     assert!(world.read("where.txt").trim().ends_with("/.local/bin/claude"));
-    let npm = std::fs::read_to_string(world.boxes("home/claude/npm.txt")).unwrap();
+    let npm = std::fs::read_to_string(world.agent_home().join("npm.txt")).unwrap();
     assert_eq!(npm, "install --global --no-fund --no-audit @anthropic-ai/claude-code\n");
     // A brief start says it too, or it would seem to hang.
     std::fs::remove_file(bin.join("claude")).unwrap();
@@ -242,7 +242,7 @@ fn the_agent_is_installed_in_the_box() {
 fn opencode_gets_the_claude_that_a_model_needs() {
     let world = World::new();
     let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
-    let home = rv_box::run::home(&paths, rv_core::Host::Opencode).unwrap();
+    let home = rv_box::homes::home(&paths, rv_core::Host::Opencode, &world.shop("")).unwrap().home;
     let bin = home.join(".local/bin");
     program(
         &bin.join("opencode"),
@@ -311,7 +311,7 @@ fn opencode_gets_the_claude_that_a_model_needs() {
 fn two_boxes_of_opencode_keep_apart() {
     let world = World::new();
     let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
-    let home = rv_box::run::home(&paths, rv_core::Host::Opencode).unwrap();
+    let home = rv_box::homes::home(&paths, rv_core::Host::Opencode, &world.shop("")).unwrap().home;
     // Its database, with a chat at work. The first box keeps it open, so what
     // it wrote last is not in the main file yet.
     program(
@@ -359,7 +359,7 @@ while sys.argv[-1] == "first" and not os.path.exists(home + "/second.txt"):
 fn two_boxes_of_codex_keep_apart() {
     let world = World::new();
     let paths = rv_core::Paths::at(world.home.path().join(".rv"), world.home.path());
-    let home = rv_box::run::home(&paths, rv_core::Host::Codex).unwrap();
+    let home = rv_box::homes::home(&paths, rv_core::Host::Codex, &world.shop("")).unwrap().home;
     program(
         &home.join(".local/bin/codex"),
         r#"#!/bin/sh
@@ -458,7 +458,7 @@ fn work_comes_home_when_rv_is_killed() {
         let world = World::new();
         world.agent("echo half > done.txt; echo x > .envrc; touch \"$HOME/works\"; sleep 60");
         let mut rv = world.start();
-        wait_for("the agent", || world.boxes("home/claude/works").exists());
+        wait_for("the agent", || world.agent_home().join("works").exists());
         signal(how, &rv);
         rv.wait().unwrap();
         wait_for("the end of the box", || world.runs().is_empty());
@@ -502,7 +502,7 @@ fn the_next_start_brings_home_what_a_crash_left() {
     let world = World::new();
     world.agent("echo half > done.txt; touch \"$HOME/works\"; exec sleep 61.73");
     let mut rv = world.start();
-    wait_for("the agent", || world.boxes("home/claude/works").exists());
+    wait_for("the agent", || world.agent_home().join("works").exists());
     let bin = world.home.path().join(".rv").display().to_string();
     for all in [&*bin, "sleep 61.73"] {
         assert!(Command::new("pkill").args(["-KILL", "-f", all]).status().unwrap().success());
