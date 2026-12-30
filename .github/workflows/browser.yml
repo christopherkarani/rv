@@ -1,0 +1,81 @@
+name: browser
+
+# Makes the image with the Chromium for boxes from release/browser, for both
+# kinds of computer, and starts it the way a box does.
+#
+# Run workflow, on main, with `publish` ticked, puts the image on ghcr.io,
+# where everybody can get it. The run's page then says what to write into
+# crates/rv-box/src/fetch.rs. Until that is merged, rv gets the old one.
+#
+# A pull request that changes the image builds and tries it, and publishes
+# nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put it on ghcr.io, for everybody
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - release/browser/**
+      - .github/workflows/browser.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/christopherkarani/rv-agent-browser
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-24.04 }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        run: |
+          said=$(release/browser/build.sh ${{ matrix.arch }})
+          printf '### browser-${{ matrix.arch }}\n\n```\n%s\n```\n' "$said" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Try
+        run: release/browser/try.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: browser-${{ matrix.arch }}
+          path: release/out/browser-${{ matrix.arch }}.*
+          retention-days: 7
+
+  # What was tried is what is published: nothing is built again.
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: made
+          merge-multiple: true
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::The browser is published from main."; exit 1; }
+          echo "$TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          release/browser/publish.sh "$IMAGE" made
