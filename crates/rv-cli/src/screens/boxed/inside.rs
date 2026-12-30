@@ -91,7 +91,11 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
             program.args(NO_DAEMON);
         }
         program.args(&words);
-        let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
+        let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)));
+        if host == Host::Opencode {
+            seat::give_sign_ins(&paths);
+        }
+        let status = status?;
         let _ = talk.say(&Note::Ended { stops: stops(&paths, started) });
         Ok(status)
     });
@@ -185,6 +189,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
     guard(host)?;
     if host == Host::Opencode {
         seat::settle(&paths);
+        seat::bring_sign_ins(&paths, &talk.opencode_before());
         seat::gather_models(&paths);
     }
     let mut seen = look_in_box(host, &paths, talk.look().as_deref())?;

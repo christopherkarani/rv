@@ -486,8 +486,14 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    `~/.rv/box/home-before/<agent>/` once no box uses it, after its programs and its
    sign-in came to the shared place. rv cannot tell which project its chats
    were for, so no box sees them, and the next start says where they are.
-   OpenCode keeps its own sign-ins (`/connect`) with its chats, so they stay
-   in each project; Claude's, through which it runs Claude's models, is shared.
+   OpenCode keeps its own sign-ins (`/connect`) in its database, with the
+   chats. So rv in the box moves their rows, by SQL alone and never asking for
+   a value, into a small file that every home shares (`sign_ins.py`): the
+   newer rows come in before OpenCode starts and go out when it ends, and a
+   sign-out goes everywhere. No chat goes into that file. The database of the
+   home from before lies in the first OpenCode box's notes for a moment, so
+   that its sign-ins come along; rv outside takes it away before the agent
+   may start (`before.rs`).
    Programs that it would get at its first start, as Pi does, come before it
    starts. rv never reads the login, and the guard stops agents outside from
    reading it.

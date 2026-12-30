@@ -168,6 +168,11 @@ impl Start<'_> {
             homes::share_sign_ins(self.paths, self.host, &made.home).map_err(at("Box"))?;
             packed.seat = Seat::take(self.paths, self.host, &made.home).map_err(at("Box"))?;
             packed.wrong.extend(made.put_aside.iter().flat_map(|aside| self.put_aside(aside)));
+            if let Some(aside) = made.put_aside.as_ref().filter(|_| self.host == Host::Opencode) {
+                // Only for a moment: its sign-ins go to every project.
+                let _ = std::fs::create_dir_all(run.folder().join("talk"));
+                let _ = rv_box::before::lend(aside, &run.talk());
+            }
             Ok((packed, made, turn))
         });
         let (packed, made, _turn) = match ready {
@@ -178,8 +183,12 @@ impl Start<'_> {
             }
         };
         let says = packed.says.clone();
-        let (started, signed_in) =
-            self.boot(run, engine, packed, &made.home, size, whole.as_ref())?;
+        let booted = self.boot(run, engine, packed, &made.home, size, whole.as_ref());
+        if let Ok((started, _)) = &booted {
+            // The box took its sign-ins, and the agent may not see its chats.
+            rv_box::before::take_back(&started.run.talk());
+        }
+        let (started, signed_in) = booted?;
         if made.fills_programs {
             // The agent has not run yet: only its installer wrote there. Without
             // them the next project's box installs it too.
@@ -632,7 +641,7 @@ impl Start<'_> {
                             _ if signed_in => "signed in",
                             Host::Antigravity => "uses the API key of this project",
                             // It has models that need none.
-                            Host::Opencode => "signs in with /connect · once in each project",
+                            Host::Opencode => "signs in with /connect · every box shares it",
                             _ => "asks you to sign in once · every box shares it",
                         });
                     }

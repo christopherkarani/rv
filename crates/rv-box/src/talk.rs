@@ -75,6 +75,13 @@ impl Talk {
         Self { folder: folder.into() }
     }
 
+    /// Where OpenCode's database from the home of earlier rv lies for a
+    /// moment, so that the box takes its sign-ins: see [`crate::before`].
+    #[must_use]
+    pub fn opencode_before(&self) -> PathBuf {
+        self.folder.join("opencode-before.db")
+    }
+
     /// The box's side: leaves a note in place of the last one.
     ///
     /// # Errors

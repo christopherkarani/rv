@@ -12,13 +12,40 @@ use super::inside::{TO_GET, is_done};
 /// its program, and it is the same for all boxes.
 const MODELS: &str = "opencode/model.json";
 
+/// OpenCode's own sign-ins, apart from its chats, in a file that every
+/// project's home shares (`sign_ins.py`).
+pub(crate) const SIGN_INS: &str = ".local/share/opencode/sign-ins.db";
+
+/// This box's database.
+fn own(paths: &Paths) -> PathBuf {
+    std::env::var_os("OPENCODE_DB")
+        .map_or_else(|| paths.home().join(".local/share/opencode/opencode.db"), PathBuf::from)
+}
+
 /// Without it OpenCode starts too: with a new database, or with a chat that
 /// goes on by itself.
 pub(super) fn settle(paths: &Paths) {
-    let own = std::env::var_os("OPENCODE_DB")
-        .map_or_else(|| paths.home().join(".local/share/opencode/opencode.db"), PathBuf::from);
     let mut python = Command::new("/usr/bin/python3");
-    let _ = is_done(python.args(["-I", "-c", include_str!("seat.py")]).arg(own), TO_GET);
+    let _ = is_done(python.args(["-I", "-c", include_str!("seat.py")]).arg(own(paths)), TO_GET);
+}
+
+/// Before OpenCode starts: the sign-ins of every project come into its
+/// database, and those of the home from before too, when the box has it.
+/// Without them OpenCode starts, and asks.
+pub(super) fn bring_sign_ins(paths: &Paths, before: &Path) {
+    sign_ins(paths, "in", Some(before).filter(|before| before.exists()));
+}
+
+/// Once OpenCode ended: what changed in its sign-ins goes to every project.
+pub(super) fn give_sign_ins(paths: &Paths) {
+    sign_ins(paths, "out", None);
+}
+
+fn sign_ins(paths: &Paths, way: &str, before: Option<&Path>) {
+    let mut python = Command::new("/usr/bin/python3");
+    python.args(["-I", "-c", include_str!("sign_ins.py"), way]).arg(own(paths));
+    python.arg(paths.home().join(SIGN_INS)).args(before);
+    let _ = is_done(&mut python, TO_GET);
 }
 
 /// Brings the models chosen last, in whichever box, to where rv looks.
