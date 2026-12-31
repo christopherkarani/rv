@@ -42,8 +42,8 @@ pub(crate) fn is_inside(paths: &Paths) -> bool {
 /// What says which box this is, to every program in it.
 pub(super) const NAME_INSIDE: &str = "RV_BOX";
 
-/// The name of the box this rv is in. All boxes of an agent share one home
-/// and write into one log, and this tells their lines apart.
+/// The name of the box this rv is in. The boxes of an agent in one project
+/// share a home and write into one log, and this tells their lines apart.
 pub(crate) fn name_of_this(paths: &Paths) -> Option<String> {
     let name = std::env::var(NAME_INSIDE).ok().filter(|_| is_inside(paths))?;
     is_id(&name).then_some(name)
@@ -61,7 +61,7 @@ const PORT: u16 = 7070;
 pub(in crate::screens) const MOST_STOPS: usize = 100;
 
 /// Codex shares a program in the background among its windows, and writes down
-/// in its home where that one is. All boxes share the home, and another box is
+/// in its home where that one is. Boxes of a project share the home, and another box is
 /// another computer: a second Codex there did not start. A Codex that does not
 /// know the setting yet passes over it here, but in the computer's settings it
 /// would not start because of it.
@@ -91,7 +91,11 @@ pub(crate) fn start(mut words: impl Iterator<Item = OsString>) -> ExitCode {
             program.args(NO_DAEMON);
         }
         program.args(&words);
-        let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)))?;
+        let status = program.status().map_err(Error::file("Starting", Path::new(agent.program)));
+        if host == Host::Opencode {
+            seat::give_sign_ins(&paths);
+        }
+        let status = status?;
         let _ = talk.say(&Note::Ended { stops: stops(&paths, started) });
         Ok(status)
     });
@@ -185,6 +189,7 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
     guard(host)?;
     if host == Host::Opencode {
         seat::settle(&paths);
+        seat::bring_sign_ins(&paths, &program(&paths, agent), &talk.opencode_before());
         seat::gather_models(&paths);
     }
     let mut seen = look_in_box(host, &paths, talk.look().as_deref())?;
@@ -227,8 +232,12 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
     Ok((paths, seen))
 }
 
+/// Pi makes the file at its first start already, with `{}` in it. rv looks at
+/// the size alone.
 fn is_signed_in(agent: &Agent, paths: &Paths) -> bool {
-    agent.sign_in.is_some_and(|file| paths.home().join(file).exists())
+    const EMPTY: u64 = 4;
+    let size = |file| paths.home().join(file).metadata().map_or(0, |file| file.len());
+    agent.sign_in.is_some_and(|file| size(file) > EMPTY)
 }
 
 /// Lets the person sign in to the agent that their model runs through, and
@@ -374,6 +383,20 @@ mod tests {
         ] {
             assert_eq!(scratch(command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn an_empty_sign_in_is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path().join(".rv"), home.path());
+        let pi = agent(Host::Pi).unwrap();
+        assert!(!is_signed_in(&pi, &paths));
+        let file = home.path().join(pi.sign_in.unwrap());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}\n").unwrap();
+        assert!(!is_signed_in(&pi, &paths));
+        std::fs::write(&file, r#"{"someone": {}}"#).unwrap();
+        assert!(is_signed_in(&pi, &paths));
     }
 
     #[test]

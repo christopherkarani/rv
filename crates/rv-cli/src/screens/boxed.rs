@@ -14,9 +14,11 @@ pub(super) use browser::get_for_a_person;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use rv_box::engine::Engine;
+use rv_box::homes::SignIns;
 use rv_box::run::{self, Away, Run};
 use rv_box::terminal::{Interrupt, Quiet, Terminal};
 use rv_core::{Error, Host, Paths, Result};
@@ -38,6 +40,11 @@ use start::{NotStarted, Start};
 /// types these.
 pub(crate) const INSIDE: &str = "box-inside";
 pub(crate) const WATCH: &str = "box-watch";
+
+/// How often a running box's sign-in is made the same as every project's. Two
+/// open boxes renew it at the same moment, and the second one needs the new
+/// file at once.
+const KEEPS_SIGN_IN: Duration = Duration::from_secs(1);
 
 const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
 pub(super) const THIS_COMPUTER: &str =
@@ -110,8 +117,10 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     if let Some(terminal) = &terminal {
         terminal.show_cursor();
     }
+    let home = started.record.home(paths);
+    let sign_ins = SignIns::of(paths, host, &home);
     let _ = started.run.talk().go();
-    let status = started.child.wait();
+    let status = keeping(sign_ins, || started.child.wait());
     if let Some(terminal) = &terminal {
         terminal.restore();
     }
@@ -121,6 +130,29 @@ pub(super) fn show(host: Host, typed: &[OsString], paths: &Paths) -> Result<Exit
     stage.title(&place);
     end::end(started, &stage, paths);
     Ok(ExitCode::from(status.map_or(1, super::run::code)))
+}
+
+/// While the box runs, its sign-in and every other project's stay one: an
+/// agent that renews it gives the new one to the rest, and one that signs out
+/// does it for all.
+fn keeping<T>(mut sign_ins: SignIns, runs: impl FnOnce() -> T) -> T {
+    let (is_over, wakes) = (Mutex::new(false), Condvar::new());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut over = is_over.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*over {
+                sign_ins.keep(false);
+                let waited = wakes.wait_timeout(over, KEEPS_SIGN_IN);
+                over = waited.unwrap_or_else(PoisonError::into_inner).0;
+            }
+            // What the agent did last.
+            sign_ins.keep(true);
+        });
+        let ended = runs();
+        *is_over.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        wakes.notify_all();
+        ended
+    })
 }
 
 /// The nearest folder at or above this one with a repository in it, and

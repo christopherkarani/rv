@@ -3,6 +3,25 @@
 Each version has a heading with its number alone, such as `## 0.4.0`.
 `release/notes.sh` takes the text below it for the page of the release.
 
+## Not out yet
+
+- Each project's box has a home of its own, so an agent sees the chats of its
+  own project alone. You still sign in once for all of them. Chats from earlier
+  boxes wait in `~/.rv/box/home-before`, because rv can't say which project they
+  were for.
+- Pi in a new box offers its sign-in: the command stands there, and you press
+  Enter. After that Pi is on your own model.
+- A sign-in to xAI reaches the agent in a box also when xAI's page hands it over
+  by itself. And rv says "signed in" about Pi only once somebody did.
+- Many rv programs can start at once on a Mac. macOS was then too busy to say
+  which certificates it trusts, and rv gave up. Now rv waits for the answer.
+- More ordinary commands run: `git branch -D` when another branch keeps the
+  commits, `git reset --hard` right after a check that nothing is unsaved,
+  deleting the branch of a pull request right after `gh pr merge`, and deleting
+  the build folder of another project.
+- rv knows a `.env` file also when another command hands on its name.
+- rv sees in more ways that a script runs the text it is given.
+
 ## 0.4.0
 
 rv is new from the ground up. It is written in Rust now: one small program, with

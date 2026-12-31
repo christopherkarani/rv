@@ -49,9 +49,19 @@ pub struct Record {
     /// The number of its [`Seat`](crate::seat::Seat), when it has one.
     #[serde(default)]
     pub seat: Option<u32>,
+    /// Its project's home. `None` for a box of an earlier rv, which had the one
+    /// home of its agent.
+    #[serde(default)]
+    pub home: Option<PathBuf>,
 }
 
 impl Record {
+    /// The home that the box has.
+    #[must_use]
+    pub fn home(&self, paths: &Paths) -> PathBuf {
+        self.home.clone().unwrap_or_else(|| crate::homes::before(paths, self.host))
+    }
+
     /// Writes down which keys a box can use from now on. `folder` is
     /// [`Run::folder`]. Nothing when the box is over.
     ///
@@ -366,33 +376,6 @@ fn all(paths: &Paths) -> PathBuf {
     paths.boxes().join("copies")
 }
 
-/// Where the home of an agent's boxes is, whether or not it is there.
-#[must_use]
-pub fn home_of(paths: &Paths, host: Host) -> PathBuf {
-    paths.boxes().join("home").join(host.word())
-}
-
-/// The agent's home on this computer: one for every box it gets.
-///
-/// # Errors
-///
-/// When it cannot be made.
-pub fn home(paths: &Paths, host: Host) -> Result<PathBuf> {
-    let home = home_of(paths, host);
-    if !home.exists() {
-        // Made whole before any box can put a link in it.
-        let new = home.with_file_name(format!(".{}-{}", host.word(), std::process::id()));
-        private_folder(&new.join(".rv/bin")).map_err(Error::file("Making", &new))?;
-        let placed =
-            std::fs::write(new.join(".rv/bin/rv"), "").and_then(|()| std::fs::rename(&new, &home));
-        if placed.is_err() {
-            // Another start was first.
-            let _ = std::fs::remove_dir_all(&new);
-        }
-    }
-    home.canonicalize().map_err(Error::file("Making", &home))
-}
-
 /// Where files wait that did not come home.
 #[must_use]
 pub fn held(paths: &Paths) -> PathBuf {
@@ -502,6 +485,7 @@ mod tests {
             copy,
             keys: Vec::new(),
             seat: None,
+            home: None,
         }
     }
 
@@ -581,14 +565,5 @@ mod tests {
         assert_eq!(told.len(), 2);
         assert!(told[0].landed.is_err());
         assert!(Away::read(&paths).is_empty());
-    }
-
-    #[test]
-    fn a_home_is_made_once() {
-        let (_home, paths) = world();
-        let first = home(&paths, Host::Pi).unwrap();
-        std::fs::write(first.join("sign-in"), "x").unwrap();
-        assert_eq!(home(&paths, Host::Pi).unwrap(), first);
-        assert!(first.join("sign-in").exists() && first.join(".rv/bin/rv").exists());
     }
 }

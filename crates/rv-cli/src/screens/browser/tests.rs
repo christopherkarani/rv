@@ -50,6 +50,7 @@ impl World {
             copy,
             keys: Vec::new(),
             seat: None,
+            home: None,
         };
         run.write(&record).unwrap();
         Work { run, browser: None }

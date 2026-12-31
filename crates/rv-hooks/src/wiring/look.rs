@@ -262,10 +262,13 @@ fn inside(
 /// that Pi starts with.
 fn speak_in_pi(home: &Path, settings: &Settings, last: &Values) -> Result<()> {
     let now = read(&home.join(settings.file), false).unwrap_or_default();
-    let [provider, model] = ["defaultProvider", "defaultModel"]
+    let [provider, model, thinking] = ["defaultProvider", "defaultModel", "defaultThinkingLevel"]
         .map(|name| now.get(name).filter(|value| last.get(name) == Some(value)).cloned());
-    let outside = match (provider, model) {
-        (Some(provider), Some(model)) => json!({"model": model, "provider": provider}),
+    let outside = match (provider, model, thinking) {
+        (Some(provider), Some(model), None) => json!({"model": model, "provider": provider}),
+        (Some(provider), Some(model), Some(thinking)) => {
+            json!({"model": model, "provider": provider, "thinking": thinking})
+        }
         _ => json!({}),
     };
     speak(
@@ -539,6 +542,12 @@ mod tests {
         assert_eq!(read(&homes.boxed(".pi/agent/themes/sea.json"), false).unwrap(), theme);
         let part = || fs::read_to_string(homes.boxed(PART)).unwrap();
         assert!(part().starts_with(r#"const OUTSIDE = {"model":"grok","provider":"xai"};"#));
+        let own = r#"{"defaultProvider": "xai", "defaultModel": "grok",
+                      "defaultThinkingLevel": "high"}"#;
+        Homes::write(&homes.outside, FILE, own);
+        homes.start(Host::Pi);
+        let first = r#"const OUTSIDE = {"model":"grok","provider":"xai","thinking":"high"};"#;
+        assert!(part().starts_with(first), "{}", part());
         // Another one was chosen in the box: nothing more to say.
         let other = r#"{"defaultProvider": "openai", "defaultModel": "gpt"}"#;
         Homes::write(&homes.inside, FILE, other);

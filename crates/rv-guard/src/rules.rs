@@ -10,11 +10,13 @@ pub mod folders;
 mod fresh;
 pub mod key_files;
 mod key_names;
+mod made_up;
 mod names;
 mod own_programs;
+mod refs;
 pub mod rv_itself;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rv_core::{CallKind, Deed, RuleId, Stop, ToolCall};
 use rv_packs::Hit;
@@ -41,7 +43,8 @@ impl Goes {
         Self {
             names_go_on: names::go_on(at, runs),
             only_key_names: !is_beside && key_names::only_next(at, runs),
-            only_own_program: own_programs::only_get_them(at, runs),
+            only_own_program: matches!(&call.kind, CallKind::Shell(text)
+                if own_programs::only_get_them(at, runs, text)),
         }
     }
 }
@@ -50,9 +53,14 @@ impl Goes {
 /// person reads.
 pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Around) -> Vec<Stop> {
     let Some(run) = reading.runs.get(at) else { return Vec::new() };
-    let seen = rv_itself::touch::look(run, Goes::of(at, &reading.runs, call), call, around);
+    let goes = Goes::of(at, &reading.runs, call);
+    let seen = rv_itself::touch::look(run, goes, call, around);
     let mut stops = rv_itself::on_run(run, &seen, around);
-    stops.extend(key_files::on_run(&seen, call, around));
+    let made_up = made_up::files(at, &reading.runs, call, around);
+    stops.extend(key_files::on_run(&seen, &made_up, call, around));
+    if stops.is_empty() {
+        stops.extend(on_passed_name(at, &reading.runs, &made_up, call, around));
+    }
     stops.extend(agent_settings::on_run(at, reading, &seen, call, around));
     let facts = rv_packs::Facts {
         on: &|pack| around.config.packs.contains(pack),
@@ -69,6 +77,30 @@ pub(crate) fn on_run(at: usize, reading: &Reading, call: &ToolCall, around: &Aro
         return places.into_iter().chain(stops).collect();
     }
     stops.extend(places);
+    stops
+}
+
+/// `cat $(ls .env)`: a command that opens a `.env` file whose name another one
+/// gave it is judged as if the name stood there.
+fn on_passed_name(
+    at: usize,
+    runs: &[Run],
+    made_up: &[PathBuf],
+    call: &ToolCall,
+    around: &Around,
+) -> Vec<Stop> {
+    let CallKind::Shell(text) = &call.kind else { return Vec::new() };
+    let Some((run, names)) = key_files::passed_on::to(at, runs, text) else { return Vec::new() };
+    let mut runs = runs.to_vec();
+    let mut stops = Vec::new();
+    for (run, names) in key_files::passed_on::one_by_one(run, names, call, around) {
+        if let Some(place) = runs.get_mut(at) {
+            place.clone_from(&run);
+        }
+        let seen = rv_itself::touch::look(&run, Goes::of(at, &runs, call), call, around);
+        stops.extend(key_files::on_passed_name(seen, &names, made_up, call, around));
+    }
+    stops.truncate(1);
     stops
 }
 

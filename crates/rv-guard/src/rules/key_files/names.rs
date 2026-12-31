@@ -128,7 +128,7 @@ fn is(given: &str, wanted: &str) -> bool {
     glob_matches(given, wanted) && (given.starts_with('.') || letters >= 2)
 }
 
-fn variant(given: &str) -> bool {
+pub(super) fn variant(given: &str) -> bool {
     const EXAMPLES: [&str; 7] =
         ["example", "sample", "template", "defaults", "dist", "tmpl", "schema"];
     let Some(rest) = given.strip_prefix(".env.") else { return false };

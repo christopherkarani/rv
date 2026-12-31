@@ -820,6 +820,12 @@ fn a_script_that_runs_its_text_is_looked_at() {
             true,
         ),
         ("bare.py", "import subprocess, sys\nsubprocess.run(sys.argv[1].split())\n", true),
+        ("none.py", "import subprocess, sys\nsubprocess.run(sys.argv[1].split(None))\n", true),
+        (
+            "cut.js",
+            "const [c, ...a] = process.argv[2].split(/\\s+/)\nrequire('child_process').spawn(c, a)\n",
+            true,
+        ),
         ("run.js", "const {exec} = require('child_process'); exec(process.argv[2])\n", true),
         ("sync.ts", "import {execSync as x} from 'child_process'; x(process.argv[2])\n", true),
         ("run.rb", "system ARGV[0]\n", true),
@@ -851,5 +857,122 @@ fn a_script_that_runs_its_text_is_looked_at() {
         "echo 'import os,sys;os.system(sys.argv[1])' > new.py && python3 new.py 'rm -rf ~'",
         "cd src && python3 ../runit.py 'rm -rf ~'",
         "python3 record.py 100x40 rm -rf /",
+    ]);
+}
+
+/// A branch goes when its last commit is kept by another one, by the remote,
+/// or was just fetched from there.
+#[test]
+fn a_branch_that_is_kept_elsewhere_goes() {
+    let place = Place::new("branches");
+    let git = place.project.join(".git");
+    let commit = |letter: &str| letter.repeat(40) + "\n";
+    fs::create_dir_all(git.join("refs/heads/feat")).unwrap();
+    fs::create_dir_all(git.join("refs/remotes/origin")).unwrap();
+    for (name, letter) in [
+        ("heads/main", "a"),
+        ("heads/same", "a"),
+        ("heads/one", "b"),
+        ("heads/two", "b"),
+        ("heads/alone", "c"),
+        ("heads/feat/pushed", "d"),
+        ("heads/pr-12", "e"),
+        ("heads/local", "f"),
+        ("stash", "c"),
+    ] {
+        fs::write(git.join("refs").join(name), commit(letter)).unwrap();
+    }
+    let packed =
+        format!("# pack-refs with: peeled\n{} refs/remotes/origin/pushed\n", "d".repeat(40));
+    fs::write(git.join("packed-refs"), packed).unwrap();
+    let fetched = format!(
+        "{}\t\t'refs/pull/12/head' of github.com:ann/app\n{}\t\tbranch 'x' of ../other\n",
+        "e".repeat(40),
+        "f".repeat(40)
+    );
+    fs::write(git.join("FETCH_HEAD"), fetched).unwrap();
+    place.run(&[
+        "git branch -D same",
+        "git branch -D one",
+        "git branch -D feat/pushed pr-12",
+        "git checkout main && git branch -D same",
+        "cd src && git branch -D same",
+        "git worktree remove .worktrees/x && git branch -D same",
+    ]);
+    place.stop(&[
+        "git branch -D alone",
+        "git branch -D local",
+        "git branch -D gone",
+        "git branch -D same alone",
+        "git branch -D one two",
+        "git branch -D one; git branch -D two",
+        "git branch -D one && git branch -df two",
+        "for b in one two; do git branch -D $b; done",
+        "git branch -f two main; git branch -D one",
+        "git checkout -B two main && git branch -D one",
+        "git checkout two && git reset --hard main && git branch -D one",
+        "git fetch --prune && git branch -D feat/pushed",
+        "git fetch . +main:two; git branch -D one",
+        "git push origin --delete pushed && git branch -D feat/pushed",
+        "git branch -D feat/pushed; git push origin :pushed",
+        "git remote remove origin; git branch -D feat/pushed",
+        "./x.sh && git branch -D same",
+        "GIT_DIR=/x git branch -D same",
+        "git -C ~/work/other branch -D same",
+    ]);
+    // The same from a worktree, whose branches are the project's.
+    let tree = place.project.join(".worktrees/x");
+    fs::create_dir_all(git.join("worktrees/x")).unwrap();
+    fs::write(git.join("worktrees/x/commondir"), "../..\n").unwrap();
+    assert_eq!(place.wrong(&["git branch -D same"], &tree, false), Vec::<String>::new());
+    assert_eq!(place.wrong(&["git branch -D alone"], &tree, true), Vec::<String>::new());
+}
+
+/// Another project in the home folder: what its build made goes, and a part
+/// of it may be set aside in a temporary folder.
+#[test]
+fn a_part_of_another_project_may_be_set_aside() {
+    let place = Place::new("another-project");
+    let other = place.home.join("work/other");
+    for folder in ["work/other/.build", "work/other/build", "work/other/old", "work/other/lib/.git"]
+    {
+        fs::create_dir_all(place.home.join(folder)).unwrap();
+    }
+    fs::create_dir_all(place.home.join("work/plain/.build")).unwrap();
+    fs::write(other.join("Package.swift"), "").unwrap();
+    symlink(place.home.join("Documents"), other.join("target")).unwrap();
+    fs::write(other.join("Cargo.toml"), "").unwrap();
+    place.run(&[
+        "rm -rf ~/work/other/.build",
+        "mv ~/work/other/old /tmp/aside/",
+        "mkdir -p /tmp/aside && mv ~/work/other/old ~/work/other/build /tmp/aside/",
+        "mv ~/work/other/old /tmp/aside/ && mv ~/work/other/build /tmp/aside/ && rm -f notes.txt",
+    ]);
+    // What is set aside must also stay there.
+    place.stop(&[
+        "mv ~/work/other/old /tmp/aside && rm -rf /tmp/aside",
+        "mv ~/work/other/old /tmp/; rm -rf /tmp/old",
+        "mv ~/work/other/old /tmp/ && cd /tmp && rm -rf old",
+        "mv ~/work/other/old /tmp/aside && find /tmp/aside -delete",
+        "mv ~/work/other/old /tmp/aside; mv /tmp/aside /dev/null",
+        "t=$(mktemp -d); mv ~/work/other/old \"$t\"; rm -rf \"$t\"",
+        "t=$(mktemp -d) && trap 'rm -rf \"$t\"' EXIT && mv ~/work/other/old \"$t\"/",
+        "rsync -a --remove-source-files ~/work/other/old /tmp/aside/ && rm -rf /tmp/aside",
+    ]);
+    place.stop(&[
+        "rm -rf ~/work/other/build",
+        "rm -rf ~/work/other/old",
+        "rm -rf ~/work/other/.build ~/work/other/old",
+        "mv ~/work/other/old ~/work/other/.build/ && rm -rf ~/work/other/.build",
+        "cp -r ~/work/other/old ~/work/other/.build/; rm -rf ~/work/other/.build",
+        "rm -rf ~/work/other/.build/../old",
+        "rm -rf ~/work/other/target/",
+        "rm -rf ~/work/plain/.build",
+        "mv ~/work/other /tmp/aside/",
+        "mv ~/work/other/lib /tmp/aside/",
+        "mv ~/work/other/.git /tmp/aside/",
+        "mv ~/work/plain/.build /tmp/aside/",
+        "mv ~/work /tmp/aside/",
+        "mv ~/Documents /tmp/aside/",
     ]);
 }

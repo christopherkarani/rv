@@ -278,6 +278,27 @@ fn the_names_in_a_file_of_keys_show_when_no_line_is_part_of_a_key() {
     }
 }
 
+/// The same when another command gives the name.
+#[test]
+fn the_names_in_a_file_show_when_its_own_name_is_passed_on() {
+    let world = World::new("passed-names");
+    let shows = [
+        "ls .env | xargs cut -d= -f1",
+        "for f in $(ls .env*); do cut -d= -f1 \"$f\"; done",
+        "ls .env* | while read -r f; do sed 's/=.*/=/' \"$f\"; done",
+    ];
+    world.file("work/app/.env.example", "A_KEY=\nBKEY=\n");
+    for (text, stops) in [("A_KEY=abc\n", false), ("abcdefgh\n", true)] {
+        world.file("work/app/.env", text);
+        for command in shows {
+            assert_eq!(!world.shell(command).is_empty(), stops, "{command} with {text:?}");
+        }
+    }
+    world.file("work/app/.env", "A_KEY=abc\n");
+    world.file("work/app/.env.local", "abcdefgh\n");
+    assert_ne!(world.shell("for f in $(ls .env*); do cut -d= -f1 \"$f\"; done"), [""; 0]);
+}
+
 /// A project's own settings may be edited, but not so that hooks go off.
 #[test]
 fn a_project_turns_no_hooks_off() {
@@ -331,7 +352,7 @@ fn an_edit_turns_no_hooks_off() {
 /// about later.
 #[test]
 fn settings_are_judged_with_the_commands_in_them() {
-    let world = World::new("settings");
+    let world = World::new("judged-settings");
     let ask = |text: &str, commands: &[&str]| {
         world.asks(CallKind::Settings {
             path: ".claude/settings.json".into(),

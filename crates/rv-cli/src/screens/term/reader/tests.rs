@@ -14,7 +14,8 @@ const BOX: &str = "box111";
 fn made() -> Made {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::at(home.path().join(".rv"), home.path());
-    let log = run::home_of(&paths, Host::Claude).join(".rv/log");
+    let shop = std::path::Path::new("/home/t/shop");
+    let log = homes::home_of(&paths, Host::Claude, shop).join(".rv/log");
     std::fs::create_dir_all(&log).unwrap();
     let mut state = State::new(paths, None);
     state.facts.boxes.insert(BOX.to_owned(), facts_of(Host::Claude));

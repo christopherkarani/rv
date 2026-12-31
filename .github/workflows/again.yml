@@ -1,0 +1,30 @@
+name: again
+
+# GitHub gives a job up when it has no Mac for it within 15 minutes. This
+# starts such a job of `ci` again until a Mac takes it. A job that had a
+# computer and failed stays red. It runs nothing of a pull request's.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  again:
+    # The loop sees to the later attempts.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: release/keep-going.sh "$RUN"
+        # `ci` itself says that a test failed.
+        continue-on-error: true

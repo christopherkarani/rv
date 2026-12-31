@@ -233,14 +233,99 @@ pub(super) fn loaded(run: &Run) -> Option<Vec<&str>> {
 
 /// Whether nothing in the text can show the keys that the command at `at`
 /// loads into the shell, and a program of the project starts with them.
-pub(super) fn only_get_them(at: usize, runs: &[Run]) -> bool {
+pub(super) fn only_get_them(at: usize, runs: &[Run], text: &str) -> bool {
     let rest = || runs.iter().enumerate().filter(|(other, _)| *other != at).map(|(_, run)| run);
     let is_one = runs.get(at).is_some_and(|run| run.args().len() == 1 && run.under.is_empty());
     is_one
         && rest().all(|run| {
-            (starts(run) || is_quiet(run)) && names_no_key(run) && !writes_a_program(run)
+            asks_a_database(run, text)
+                || (starts(run) || is_quiet(run)) && names_no_key(run) && !writes_a_program(run)
         })
-        && runs.get(at + 1..).unwrap_or(&[]).iter().any(starts)
+        && runs
+            .get(at + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .any(|run| starts(run) || asks_a_database(run, text))
+}
+
+/// `psql "$DATABASE_URL" -c "select 1"`: the address goes to the database, and
+/// what comes back is from there. `\getenv` and `\!` in the text would show
+/// what is set.
+fn asks_a_database(run: &Run, text: &str) -> bool {
+    const PLAIN: [&str; 14] = [
+        "-A",
+        "-t",
+        "-q",
+        "-X",
+        "-x",
+        "-At",
+        "-tA",
+        "-qAt",
+        "-Atq",
+        "-qtA",
+        "-tAq",
+        "--csv",
+        "--no-psqlrc",
+        "--tuples-only",
+    ];
+    // `./psql` may be anything.
+    let is_psql = run.words.first().is_some_and(|word| {
+        let folder = word.text.strip_suffix("psql").unwrap_or("?");
+        folder.is_empty() || folder.starts_with("/usr/") || folder.starts_with("/opt/")
+    });
+    if !is_psql
+        || run.fed.is_some()
+        || run.is_function
+        || !run.assigns.is_empty()
+        || !run.under.iter().all(|wrapper| AROUND.contains(&&**wrapper))
+        || run.redirects.iter().any(|to| !tells_no_key(&to.target))
+    {
+        return false;
+    }
+    let is_address = |word: &Word| {
+        let source = word.source.trim_matches('"');
+        let name = source.strip_prefix('$').unwrap_or("");
+        let name = name.strip_prefix('{').and_then(|n| n.strip_suffix('}')).unwrap_or(name);
+        // psql shows an address that it can't read, so it must not be a key.
+        ["URL", "URI", "DSN"].iter().any(|end| name.ends_with(end))
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !is_set_in(text, name)
+    };
+    let is_question = |word: &Word| {
+        // `\dt users` describes a table.
+        let text = word.text.strip_prefix("\\d").unwrap_or(&word.text);
+        word.exact && !text.contains(['\\', '$', '`']) && !word.source.contains(['$', '`'])
+    };
+    let (mut addresses, mut questions) = (0, 0);
+    let mut args = run.args().iter();
+    while let Some(word) = args.next() {
+        match word.text.as_str() {
+            "-c" | "--command" if args.next().is_some_and(is_question) => questions += 1,
+            "-d" | "--dbname" if args.next().is_some_and(is_address) => addresses += 1,
+            text if PLAIN.contains(&text) => {}
+            _ if is_address(word) => addresses += 1,
+            _ => return false,
+        }
+    }
+    addresses == 1 && questions > 0
+}
+
+/// Whether the text itself gives this variable a value:
+/// `DATABASE_URL=$STRIPE_KEY; psql "$DATABASE_URL" …`.
+fn is_set_in(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let before = text.get(..at).unwrap_or("");
+        let after = text.get(at + name.len()..).unwrap_or("");
+        let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if before.ends_with(is_part) || after.starts_with(is_part) || before.ends_with('$') {
+            return false;
+        }
+        if before.ends_with("${") {
+            return !after.starts_with('}');
+        }
+        let last = before.split_whitespace().next_back().unwrap_or("");
+        after.starts_with(['=', '+', '[']) || ["for", "select", "read", "-v", "-n"].contains(&last)
+    })
 }
 
 /// `echo 'console.log(process.env)' > a.js`: what starts then is not a program
@@ -259,9 +344,10 @@ fn writes_a_program(run: &Run) -> bool {
 
 /// Commands that say nothing about what is set.
 fn is_quiet(run: &Run) -> bool {
-    const QUIET: [&str; 23] = [
+    const QUIET: [&str; 28] = [
         ":", "[", "[[", "cd", "date", "echo", "false", "head", "kill", "lsof", "mkdir", "popd",
         "printf", "pushd", "pwd", "sleep", "sort", "tail", "tee", "test", "true", "uniq", "wait",
+        "basename", "dirname", "ls", "readlink", "realpath",
     ];
     // `set -x` prints every line that it runs, with the keys in it, and `set`
     // by itself prints them all.
@@ -294,6 +380,7 @@ fn is_quiet(run: &Run) -> bool {
         && (QUIET.contains(&run.program())
             || run.program() == "set" && is_calm()
             || fetches()
+            || run.program() == "git" && run.args().first().is_some_and(|w| w.text == "rev-parse")
             || matches!(run.program(), "source" | ".") && run.args().len() == 1)
 }
 
