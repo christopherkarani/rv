@@ -505,7 +505,9 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    address. Pi's packages are the one list of programs that comes in: by name
    only, from npm or a git host, and Pi installs them itself inside the box. A
    package on the person's disk stays out. A model that a box cannot reach yet
-   is not chosen, and the agent says what it needs.
+   is not chosen, and the agent says what it needs. Pi without any sign-in has
+   `/login` typed in already, below a line that stays until somebody signed in.
+   Then it starts on the person's own model (`pi-home.js`).
    OpenCode runs Claude's own models through Claude Code. When the person's
    model is one of them, OpenCode's box gets that program too, and the person
    signs in to it once, before OpenCode starts. That sign-in stays in
