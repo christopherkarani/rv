@@ -519,9 +519,21 @@ fn who(words: &[u8]) -> Option<Who> {
     let is_seen = says("sec-fetch-mode").is_none_or(|how| how == "navigate")
         && says("sec-fetch-dest").is_none_or(|place| place == "document")
         && says("upgrade").is_none();
-    let signs_in = is_here && is_seen && head.lines().next().is_some_and(signs_in);
+    // No page can give itself the origin of another one.
+    let is_handed_over = says("origin").is_some_and(|page| HAND_OVER.contains(&page))
+        && says("sec-fetch-dest").is_none_or(|place| place == "empty")
+        && says("upgrade").is_none();
+    let first = head.lines().next().unwrap_or_default();
+    let signs_in = is_here
+        && (is_seen && signs_in(first)
+            || is_handed_over && signs_in(&first.replacen("OPTIONS ", "GET ", 1)));
     Some(if is_browser { Who::Browser { signs_in } } else { Who::Program })
 }
+
+/// The sign-in pages that ask the agent's address behind the page. The agents
+/// that sign in there answer those two, and nobody else. A browser may ask with
+/// `OPTIONS` first whether the page may.
+const HAND_OVER: [&str; 2] = ["https://accounts.x.ai", "https://auth.x.ai"];
 
 /// `GET /auth/callback?code=…&state=… HTTP/1.1`, and the page that Codex shows
 /// after it.
@@ -982,6 +994,38 @@ mod tests {
         }
         let post = get("/callback?code=a&state=d", "localhost").replace("GET", "POST");
         assert!(says(post).starts_with("HTTP/1.1 403 "));
+    }
+
+    #[test]
+    fn a_sign_in_page_may_hand_it_over_itself() {
+        let world = World::with(server(echo), For::SignIns);
+        let asks = |verb: &str, to: &str, host: &str, more: &str| {
+            let words = format!(
+                "{verb} {to} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\n\
+                 Sec-Fetch-Mode: cors\r\n{more}\r\n\r\n"
+            );
+            let answer = String::from_utf8(world.says(words.as_bytes())).unwrap();
+            !answer.starts_with("HTTP/1.1 403 ")
+        };
+        let (back, here) = ("/callback?code=a&state=d", "127.0.0.1:56121");
+        let page = "Origin: https://accounts.x.ai\r\nSec-Fetch-Dest: empty";
+        assert!(asks("GET", back, here, page));
+        assert!(asks("OPTIONS", back, here, page));
+        assert!(asks("GET", back, here, "Origin: https://auth.x.ai"));
+        for (verb, to, host, more) in [
+            ("POST", back, here, page),
+            ("GET", "/session", here, page),
+            ("OPTIONS", "/session", here, page),
+            ("GET", back, "evil.example", page),
+            ("GET", back, here, "Origin: https://evil.example"),
+            ("GET", back, here, "Origin: https://accounts.x.ai.evil.example"),
+            ("GET", back, here, "Origin: http://accounts.x.ai"),
+            ("GET", back, here, "Referer: https://accounts.x.ai"),
+            ("GET", back, here, "Origin: https://accounts.x.ai\r\nSec-Fetch-Dest: iframe"),
+            ("GET", back, here, "Origin: https://accounts.x.ai\r\nUpgrade: websocket"),
+        ] {
+            assert!(!asks(verb, to, host, more), "{verb} {to} {host} {more}");
+        }
     }
 
     #[test]

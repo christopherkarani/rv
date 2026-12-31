@@ -541,6 +541,7 @@ in a box, where rv controls the certificates, and not under `rv run` on a Mac.
    sign-in that comes back in the browser (`/callback?code=…`). So nobody has to
    paste the address of a page that did not load. That is one request to such an
    address, for a whole page that the person sees, and no other one follows it.
+   xAI's own sign-in page may ask there behind the page too (`HAND_OVER`).
    A port that something on this computer has stays with it, also when that one
    starts later. Only a web browser gets in, known by the name that each of them
    gives itself (`Mozilla/`). Every other program is told so: a box that listens

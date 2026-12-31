@@ -232,8 +232,12 @@ fn prepare(host: Host, agent: &Agent, talk: &Talk, words: &[OsString]) -> Result
     Ok((paths, seen))
 }
 
+/// Pi makes the file at its first start already, with `{}` in it. rv looks at
+/// the size alone.
 fn is_signed_in(agent: &Agent, paths: &Paths) -> bool {
-    agent.sign_in.is_some_and(|file| paths.home().join(file).exists())
+    const EMPTY: u64 = 4;
+    let size = |file| paths.home().join(file).metadata().map_or(0, |file| file.len());
+    agent.sign_in.is_some_and(|file| size(file) > EMPTY)
 }
 
 /// Lets the person sign in to the agent that their model runs through, and
@@ -379,6 +383,20 @@ mod tests {
         ] {
             assert_eq!(scratch(command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn an_empty_sign_in_is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path().join(".rv"), home.path());
+        let pi = agent(Host::Pi).unwrap();
+        assert!(!is_signed_in(&pi, &paths));
+        let file = home.path().join(pi.sign_in.unwrap());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}\n").unwrap();
+        assert!(!is_signed_in(&pi, &paths));
+        std::fs::write(&file, r#"{"someone": {}}"#).unwrap();
+        assert!(is_signed_in(&pi, &paths));
     }
 
     #[test]

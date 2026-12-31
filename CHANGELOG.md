@@ -9,6 +9,8 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
   own project alone. You still sign in once for all of them. Chats from earlier
   boxes wait in `~/.rv/box/home-before`, because rv can't say which project they
   were for.
+- A sign-in to xAI reaches the agent in a box also when xAI's page hands it over
+  by itself. And rv says "signed in" about Pi only once somebody did.
 - Many rv programs can start at once on a Mac. macOS was then too busy to say
   which certificates it trusts, and rv gave up. Now rv waits for the answer.
 - More ordinary commands run: `git branch -D` when another branch keeps the

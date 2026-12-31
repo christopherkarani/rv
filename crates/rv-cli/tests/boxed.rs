@@ -266,7 +266,7 @@ fn opencode_gets_the_claude_that_a_model_needs() {
         case \"$*\" in\n\
         --version) echo '2.1.358 (Claude Code)' ;;\n\
         'auth status') test -f \"$file\" ;;\n\
-        'auth login') printf 'Paste code here > '; read -r code; [ -z \"$code\" ] || echo > \"$file\" ;;\n\
+        'auth login') printf 'Paste code here > '; read -r code; [ -z \"$code\" ] || echo signed-in > \"$file\" ;;\n\
         esac\n";
     std::fs::write(bin.join("claude.txt"), claude).unwrap();
     program(
