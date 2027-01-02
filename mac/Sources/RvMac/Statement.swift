@@ -67,12 +67,19 @@ struct Statement: Equatable {
         let day = DateFormatter(); day.dateFormat = "d MMM"
         let ask = job.ask.isEmpty ? "" : " · \u{201C}\(job.ask)\u{201D}"
         return Statement(
-            run: String(job.key.suffix(6)),
+            run: shortHash(job.key),
             when: "\(day.string(from: began)) · \(Words.clock(began)) to \(Words.clock(ended))",
             who: "\(Words.agent(job.who))\(job.in_box ? ", in a box" : "") · \(job.place)\(ask)",
             headline: headline, summary: summary, sections: sections,
-            footer: "Counted by rv outside the agent · kept on this Mac, one line per step")
+            footer: "Counted by rv, outside the agent · kept on this Mac")
     }
+}
+
+/// Four letters that name a run the same way each time.
+func shortHash(_ text: String) -> String {
+    var h: UInt32 = 5381
+    for byte in text.utf8 { h = (h &<< 5) &+ h &+ UInt32(byte) }
+    return String(format: "%04x", h & 0xFFFF)
 }
 
 struct StatementPage: View {

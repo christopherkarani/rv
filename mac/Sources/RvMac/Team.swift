@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Example {
     static let company = "Kestrel Financial"
-    static let note = "Example data · Team isn't built yet"
+    static let note = "Example data"
 
     static func job(_ who: String, _ agent: String, _ place: String, _ ask: String, at minutes: Int,
                     files: Int, sites: [(String, Int)], keys: [(String, String, Int)], stops: [(String, String)]) -> Job {
@@ -95,8 +95,7 @@ enum Example {
         return (0..<9).map { i in
             let h = (seed &* 2654435761 &+ i &* 40503) & 0x7fffffff
             let site = sites[(h >> 8) % sites.count]
-            let kind: Movement.Kind = (site == "api.stripe.com" || site == "s3.amazonaws.com") ? .key("KEY") : .plain
-            return Movement(box: people[h % people.count], site: site, kind: kind, born: now.addingTimeInterval(Double(i) * 0.17))
+            return Movement(box: people[h % people.count], site: site, kind: .plain, born: now.addingTimeInterval(Double(i) * 0.17))
         }
     }
 }
@@ -109,6 +108,7 @@ struct RunsPane: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Runs today").font(Face.sans(14, .semibold))
             Text("Each run ends in one page you can hand to an auditor.").font(Face.sans(12)).foregroundStyle(Ink.dim).padding(.top, 6)
+            Text("Example data for a made-up company. The team view isn't built yet.").font(Face.sans(12)).foregroundStyle(Ink.amber).padding(.top, 4)
             VStack(spacing: 10) {
                 ForEach(runs) { run in
                     Button { opened = run.id } label: {

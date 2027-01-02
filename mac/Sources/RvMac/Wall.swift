@@ -111,6 +111,13 @@ enum Wall {
         }
     }
 
+    /// A command in a few words, for a chip: `git push --force`.
+    static func brief(_ what: String) -> String {
+        let words = what.split(separator: " ").prefix(4)
+        let flags = words.dropFirst(2).filter { $0.hasPrefix("-") }
+        return (words.prefix(2) + flags).joined(separator: " ").prefix(24).description
+    }
+
     /// The way a dot goes: out of the box, into rv, out to the site.
     static func path(from box: CGFloat, to site: CGFloat) -> [CGPoint] {
         [CGPoint(x: 264, y: box), CGPoint(x: 322, y: box), CGPoint(x: 322, y: gate.y), CGPoint(x: 368, y: gate.y),
@@ -252,7 +259,7 @@ struct WallView: View {
                 }
                 HStack(spacing: 4) {
                     Text("\(model.keysAdded)").font(Face.mono(11.5)).foregroundStyle(Ink.blue)
-                    Text("real keys added ·").font(Face.sans(11.5)).foregroundStyle(Ink.dim)
+                    Text(model.keysAdded == 1 ? "real key added ·" : "real keys added ·").font(Face.sans(11.5)).foregroundStyle(Ink.dim)
                     Text("\(model.stops)").font(Face.mono(11.5)).foregroundStyle(model.stops > 0 ? Ink.red : Ink.text)
                     Text("stopped").font(Face.sans(11.5)).foregroundStyle(Ink.dim)
                 }
@@ -270,6 +277,7 @@ struct WallView: View {
     private func siteRow(_ site: SiteRow, y: CGFloat, lit: Bool) -> some View {
         HStack(spacing: 8) {
             Text(site.id).font(Face.mono(12.5)).foregroundStyle(lit ? .white : Ink.soft).lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer(minLength: 4)
             Text("×" + site.count.formatted()).font(Face.mono(11.5)).foregroundStyle(Ink.faint)
         }
@@ -309,7 +317,7 @@ struct WallView: View {
                     let at = Wall.point(on: Wall.path(from: by, to: Wall.gate.y), at: p)
                     let fade = age > stopAt + 0.7 ? max(0, 1 - (age - stopAt - 0.7) / 0.5) : 1
                     dot(ctx, at, age >= stopAt ? Ink.red : Ink.soft, fade)
-                    chip(ctx, at, String(what.prefix(26)), Ink.red, opacity: fade)
+                    chip(ctx, at, Wall.brief(what), Ink.red, opacity: fade, above: true)
                 }
             }
         }
@@ -323,12 +331,14 @@ struct WallView: View {
         c.fill(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(color))
     }
 
-    private func chip(_ ctx: GraphicsContext, _ p: CGPoint, _ text: String, _ color: Color, opacity: Double = 1) {
+    private func chip(_ ctx: GraphicsContext, _ p: CGPoint, _ text: String, _ color: Color, opacity: Double = 1, above: Bool = false) {
         var c = ctx
         c.opacity = opacity
         let label = c.resolve(Text(text).font(Face.mono(10.5)).foregroundColor(color))
         let size = label.measure(in: CGSize(width: 300, height: 30))
-        let box = CGRect(x: p.x + 8, y: p.y - 26, width: size.width + 12, height: 18)
+        let box = above
+            ? CGRect(x: p.x - size.width / 2 - 6, y: p.y - 50, width: size.width + 12, height: 18)
+            : CGRect(x: p.x + 8, y: p.y - 26, width: size.width + 12, height: 18)
         let shape = RoundedRectangle(cornerRadius: 9).path(in: box)
         c.fill(shape, with: .color(color.opacity(0.1)))
         c.fill(shape, with: .color(Color.black.opacity(0.6)))
