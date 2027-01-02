@@ -4,7 +4,7 @@ name: mac-app
 # feed, so that the look can be checked without agents on the machine.
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     paths: ["mac/**", ".github/workflows/mac-app.yml"]
   pull_request:
     paths: ["mac/**", ".github/workflows/mac-app.yml"]

@@ -21,6 +21,8 @@ Each version has a heading with its number alone, such as `## 0.4.0`.
   the build folder of another project.
 - rv knows a `.env` file also when another command hands on its name.
 - rv sees in more ways that a script runs the text it is given.
+- rv writes down which sites each box reached, with a key or without one: the
+  host and how often, never what was sent. `rv log` shows them.
 
 ## 0.4.0
 

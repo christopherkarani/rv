@@ -24,6 +24,8 @@ use crate::{look, person};
 const LOOK: Duration = Duration::from_millis(250);
 /// A line goes out at least this often, so that the app knows rv is there.
 const BEAT: Duration = Duration::from_secs(5);
+/// How often it reads the held files and the key list from disk.
+const DISK: Duration = Duration::from_secs(1);
 /// The newest steps of a job that the feed names.
 const MOST_STEPS: usize = 120;
 /// The most of an answer that it sends.
@@ -36,11 +38,16 @@ pub(in crate::screens) fn show(paths: &Paths) -> Result<ExitCode> {
         reader.first(Duration::from_millis(1200)).unwrap_or_else(|| World::empty(Timestamp::now()));
     let mut sent = Instant::now() - BEAT;
     let mut last = String::new();
+    let mut read = Instant::now() - DISK;
+    let mut disk = (Vec::new(), Vec::new());
     loop {
         if let Some(news) = reader.news() {
             world = news;
         }
-        let line = snapshot(&world, paths).to_string();
+        if read.elapsed() >= DISK {
+            (disk, read) = (on_disk(paths), Instant::now());
+        }
+        let line = snapshot(&world, &disk).to_string();
         if line != last || sent.elapsed() >= BEAT {
             // The app is gone when nobody reads.
             if !look::data_now(&line) {
@@ -52,8 +59,8 @@ pub(in crate::screens) fn show(paths: &Paths) -> Result<ExitCode> {
     }
 }
 
-fn snapshot(world: &World, paths: &Paths) -> Value {
-    let jobs: Vec<Value> = world.jobs.iter().map(job).collect();
+/// The held files and the keys, as the app is shown them.
+fn on_disk(paths: &Paths) -> (Vec<Value>, Vec<Value>) {
     let held: Vec<Value> = waiting(&run::held(paths)).iter().map(held::as_json).collect();
     let keys: Vec<Value> = index::load(&paths.keys())
         .unwrap_or_default()
@@ -66,6 +73,11 @@ fn snapshot(world: &World, paths: &Paths) -> Value {
             })
         })
         .collect();
+    (held, keys)
+}
+
+fn snapshot(world: &World, (held, keys): &(Vec<Value>, Vec<Value>)) -> Value {
+    let jobs: Vec<Value> = world.jobs.iter().map(job).collect();
     json!({
         "feed": 1,
         "now": world.now.to_string(),

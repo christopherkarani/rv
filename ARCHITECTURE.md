@@ -644,6 +644,9 @@ it. An agent can't open it: it holds what you asked the others. Agents have
 `rv log` and `rv why`, which leave those words out.
 A line from a box, or about one, names the box: the boxes of an agent in one
 project share a home, and the rv in there knows its box by the variable `RV_BOX`.
+The key-swap proxy of a box also writes down each site the box reached, with a
+key or without one: the first connection to a host at once, then how many more
+every few seconds. Only the host goes in, never what was sent.
 
 `rv term` shows these files in one window while agents work. There is no
 daemon for it: a thread looks at them four times a second. It also reads the
