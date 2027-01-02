@@ -36,6 +36,17 @@ jobs:
         run: |
           mac/out/rv.app/Contents/MacOS/RvMac --render "$PWD/mac/Fixtures/demo.json" "$PWD/mac/out/pictures"
           ls -la mac/out/pictures
+      # Small copies in the log too, for a reader that can't fetch artifacts.
+      - name: Pictures in the log
+        run: |
+          mkdir -p /tmp/small
+          for f in mac/out/pictures/*.png; do
+            n="$(basename "$f" .png)"
+            sips -s format jpeg -s formatOptions 72 -Z 1600 "$f" --out "/tmp/small/$n.jpg" >/dev/null
+            echo "PICTURE-BEGIN $n"
+            base64 -i "/tmp/small/$n.jpg" | fold -w 4000
+            echo "PICTURE-END $n"
+          done
       - name: Pack
         run: |
           cd mac/out && ditto -c -k --keepParent rv.app rv-app.zip
