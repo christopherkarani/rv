@@ -27,8 +27,11 @@ const LATE: i64 = 3;
 #[derive(Debug, Clone)]
 pub(super) enum Item {
     Step(Box<Step>),
-    /// A lent key was used.
-    Key(String),
+    /// A lent key was used: how a person calls it, then its own name and the
+    /// host, and how many times.
+    Key(String, (String, String), u32),
+    /// A site was reached, and how many times.
+    Site(String, u32),
     Ended {
         call: String,
         failed: Option<bool>,
@@ -72,6 +75,14 @@ struct Draft {
     is_asked: bool,
 }
 
+/// Counts one more of a thing, in the order they came first.
+fn add_up<T: PartialEq>(all: &mut Vec<(T, u32)>, one: T, times: u32) {
+    match all.iter_mut().find(|(known, _)| *known == one) {
+        Some((_, count)) => *count = count.saturating_add(times),
+        None => all.push((one, times)),
+    }
+}
+
 /// The jobs of a session, the oldest first.
 pub(super) fn split(of: &Session, now: Timestamp) -> Vec<Job> {
     let hears = of.items.iter().any(|(.., item)| {
@@ -87,11 +98,18 @@ pub(super) fn split(of: &Session, now: Timestamp) -> Vec<Job> {
                 draft.goes_on(at);
                 draft.job.steps.push((**step).clone());
             }
-            Item::Key(name) => {
+            Item::Key(name, used, times) => {
                 let draft = open(of, &mut all, at, id);
                 if !draft.job.keys.contains(name) {
                     draft.job.keys.push(name.clone());
                 }
+                if !used.0.is_empty() {
+                    add_up(&mut draft.job.key_uses, used.clone(), *times);
+                }
+            }
+            Item::Site(to, times) => {
+                let draft = open(of, &mut all, at, id);
+                add_up(&mut draft.job.sites, to.clone(), *times);
             }
             Item::Ended { call, failed, tests } => {
                 let of_call = |step: &&mut Step| step.call.as_ref() == Some(call);
@@ -219,6 +237,8 @@ impl Draft {
             story: Vec::new(),
             files: Vec::new(),
             keys: Vec::new(),
+            key_uses: Vec::new(),
+            sites: Vec::new(),
             tests: None,
             commits: 0,
             pushes: 0,

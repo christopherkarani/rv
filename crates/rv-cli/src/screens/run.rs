@@ -51,6 +51,11 @@ impl Calls {
         Self { recorder: Some(recorder), ..Self::default() }
     }
 
+    /// The box opened a connection to this host.
+    pub(super) fn reached(&self, host: &str) {
+        self.recorder.iter().for_each(|recorder| recorder.reached(host));
+    }
+
     pub(super) fn saw(&mut self, one: &Use) {
         self.recorder.iter().for_each(|recorder| recorder.saw(one));
         match &one.refused {

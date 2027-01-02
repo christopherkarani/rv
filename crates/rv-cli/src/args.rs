@@ -110,6 +110,12 @@ pub(crate) enum Command {
     },
     /// Watch every agent at work in one window
     Term,
+    /// What rv's Mac app asks of rv
+    #[command(hide = true)]
+    App {
+        #[command(subcommand)]
+        action: App,
+    },
     /// Files from a box that rv kept aside
     Held {
         /// One JSON object per file. Nothing moves
@@ -284,6 +290,14 @@ pub(crate) enum Boxes {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum App {
+    /// What every agent does, one JSON line each time it changes
+    Feed,
+    /// The address of the browser of this project's box, for the app's window
+    Browser,
 }
 
 #[derive(Debug, Subcommand)]

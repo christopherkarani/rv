@@ -188,6 +188,8 @@ impl MadeJob {
             story,
             files,
             keys: self.keys,
+            key_uses: Vec::new(),
+            sites: Vec::new(),
             tests: self.tests.map(|passed| (passed, at(self.tested))),
             commits: self.commits,
             pushes: self.pushes,

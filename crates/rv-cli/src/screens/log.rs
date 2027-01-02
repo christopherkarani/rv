@@ -161,7 +161,7 @@ const fn is_quiet(entry: &Entry) -> bool {
         Event::Judged { stopped, kept, not_kept, .. } => {
             !*stopped && kept.is_none() && not_kept.is_none()
         }
-        Event::KeyUsed { .. } => true,
+        Event::KeyUsed { .. } | Event::Reached { .. } => true,
         Event::Served { failed, .. } => !*failed,
         Event::BroughtHome { .. } => false,
         Event::Unchecked { .. }
@@ -450,6 +450,8 @@ pub(super) fn says(event: &Event, home: &Path) -> String {
             format!("{} {}", plain(kind), look::place(Path::new(what), home))
         }
         Event::KeyUsed { key, to, .. } => format!("used {} at {}", plain(key), plain(to)),
+        Event::Reached { to, times: 1 } => format!("reached {}", plain(to)),
+        Event::Reached { to, times } => format!("reached {} {times} times", plain(to)),
         Event::Served { server, tool, failed, .. } => {
             let end = if *failed { ", and it failed" } else { "" };
             format!("used {} in {}{end}", plain(tool), plain(server))
@@ -585,6 +587,11 @@ fn explain(entry: &Entry, is_open: bool, paths: &Paths) {
             look::blank();
             look::told("Why", "Agents rename their tools, and rv goes by the names.", None);
             next("What to do", "rv doctor");
+        }
+        Event::Reached { .. } => {
+            head.verdict(Tone::Green, "REACHED").print();
+            look::point(&look::bold(&look::sentence(&says)));
+            next("Everything agents did", "rv log");
         }
         Event::BoxEnded { .. }
         | Event::Asked { .. }

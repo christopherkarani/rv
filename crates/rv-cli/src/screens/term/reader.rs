@@ -405,6 +405,7 @@ impl State {
                 Event::Answered { words, busy, failed }
             }
             Event::KeyUsed { .. }
+            | Event::Reached { .. }
             | Event::Served { .. }
             | Event::Unchecked { .. }
             | Event::BroughtHome { .. }

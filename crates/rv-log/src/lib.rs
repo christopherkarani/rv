@@ -145,6 +145,16 @@ pub enum Event {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         times: u32,
     },
+    /// A program reached a site through rv, with or without a key. The first
+    /// connection to a site has a line of its own; those after it are counted
+    /// and written down together a few seconds later.
+    Reached {
+        /// The host.
+        to: String,
+        /// How many connections this line stands for.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        times: u32,
+    },
     /// An agent used an MCP server.
     Served {
         /// Which app asked.

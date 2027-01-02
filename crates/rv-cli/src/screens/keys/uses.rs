@@ -31,6 +31,8 @@ pub(in crate::screens) struct Recorder {
     in_box: Option<String>,
     /// How long calls are only counted.
     pause: Duration,
+    /// How long connections to a site are only counted.
+    reach: Duration,
     state: Mutex<State>,
 }
 
@@ -38,6 +40,13 @@ pub(in crate::screens) struct Recorder {
 struct State {
     told: HashSet<Call>,
     keys: HashMap<String, Counted>,
+    sites: HashMap<String, Reach>,
+}
+
+/// The connections to one site since its last line.
+struct Reach {
+    more: u32,
+    written: Instant,
 }
 
 /// The calls of one key since its last line.
@@ -59,7 +68,16 @@ struct Call {
 impl Recorder {
     pub(in crate::screens) fn new(paths: &Paths, host: Option<Host>, cwd: Option<PathBuf>) -> Self {
         let pause = Duration::from_secs(60);
-        Self { log: Log::at(paths.log()), host, cwd, in_box: None, pause, state: Mutex::default() }
+        let reach = Duration::from_secs(4);
+        Self {
+            log: Log::at(paths.log()),
+            host,
+            cwd,
+            in_box: None,
+            pause,
+            reach,
+            state: Mutex::default(),
+        }
     }
 
     pub(in crate::screens) fn in_box(mut self, id: &str) -> Self {
@@ -72,7 +90,7 @@ impl Recorder {
             return;
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let State { told, keys } = &mut *state;
+        let State { told, keys, .. } = &mut *state;
         for key in &one.keys {
             let call = Call {
                 key: key.clone(),
@@ -105,6 +123,30 @@ impl Recorder {
         }
     }
 
+    /// A connection to this host. The first has a line of its own; the
+    /// others are counted, and written down a few seconds apart.
+    pub(in crate::screens) fn reached(&self, host: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let sites = &mut state.sites;
+        let Some(reach) = sites.get_mut(host) else {
+            self.write_event(Event::Reached { to: host.to_owned(), times: 1 }, Timestamp::now());
+            sites.insert(host.to_owned(), Reach { more: 0, written: Instant::now() });
+            return;
+        };
+        reach.more += 1;
+        if reach.written.elapsed() >= self.reach {
+            self.write_reach(host, reach);
+        }
+    }
+
+    fn write_reach(&self, host: &str, reach: &mut Reach) {
+        let times = std::mem::take(&mut reach.more);
+        reach.written = Instant::now();
+        if times > 0 {
+            self.write_event(Event::Reached { to: host.to_owned(), times }, Timestamp::now());
+        }
+    }
+
     fn write_counted(&self, counted: &mut Counted) {
         let more = std::mem::take(&mut counted.more);
         counted.written = Instant::now();
@@ -115,7 +157,10 @@ impl Recorder {
 
     fn write(&self, call: &Call, at: Timestamp, times: u32) {
         let Call { key, to, request, status } = call.clone();
-        let event = Event::KeyUsed { key, to, request, status, times };
+        self.write_event(Event::KeyUsed { key, to, request, status, times }, at);
+    }
+
+    fn write_event(&self, event: Event, at: Timestamp) {
         let (host, cwd) = (self.host, self.cwd.clone());
         // A full disk must not stop work.
         let in_box = self.in_box.clone();
@@ -128,8 +173,10 @@ impl Drop for Recorder {
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut keys = std::mem::take(&mut state.keys);
+        let mut sites = std::mem::take(&mut state.sites);
         drop(state);
         keys.values_mut().for_each(|counted| self.write_counted(counted));
+        sites.iter_mut().for_each(|(host, reach)| self.write_reach(host, reach));
     }
 }
 
@@ -287,5 +334,35 @@ mod tests {
         let all = [kept(None, "/shop"), kept(Some("blog"), "/blog")];
         let turned: Vec<bool> = of(&all, &paths).iter().map(Used::is_turned_away).collect();
         assert_eq!(turned, [false, true]);
+    }
+
+    #[test]
+    fn a_site_reached_without_a_key_is_written_once_and_then_counted() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path().join(".rv"), home.path());
+        let recorder = Recorder::new(&paths, Some(Host::Claude), None).in_box("box111");
+        for _ in 0..3 {
+            recorder.reached("registry.npmjs.org");
+        }
+        recorder.reached("github.com");
+        let reached = |paths: &Paths| -> Vec<(String, u32)> {
+            let all = Log::at(paths.log()).entries().unwrap().map(Result::unwrap);
+            all.filter_map(|entry| match entry.event {
+                Event::Reached { to, times } => Some((to, times)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+        };
+        let first = [("registry.npmjs.org".to_owned(), 1), ("github.com".to_owned(), 1)];
+        assert_eq!(reached(&paths), first);
+        drop(recorder);
+        let mut all = first.to_vec();
+        all.push(("registry.npmjs.org".to_owned(), 2));
+        assert_eq!(reached(&paths), all);
+        // No key was used.
+        assert!(of(&[kept(None, "/shop")], &paths)[0].last.is_none());
     }
 }

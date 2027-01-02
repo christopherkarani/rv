@@ -1,0 +1,51 @@
+name: mac-app
+
+# rv for Mac: builds rv.app, and draws each part of the window for a made-up
+# feed, so that the look can be checked without agents on the machine.
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["mac/**", ".github/workflows/mac-app.yml"]
+  pull_request:
+    paths: ["mac/**", ".github/workflows/mac-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: mac/.build
+          key: mac-app-${{ hashFiles('mac/Package.swift', 'mac/Package.resolved') }}
+      - name: Build rv.app
+        run: |
+          swift --version
+          mac/bundle.sh "$PWD/mac/out"
+          codesign --verify --deep --strict mac/out/rv.app
+      - name: Draw the window
+        run: |
+          mac/out/rv.app/Contents/MacOS/RvMac --render "$PWD/mac/Fixtures/demo.json" "$PWD/mac/out/pictures"
+          ls -la mac/out/pictures
+      - name: Pack
+        run: |
+          cd mac/out && ditto -c -k --keepParent rv.app rv-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv-app
+          path: mac/out/rv-app.zip
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv-app-pictures
+          path: mac/out/pictures
+          retention-days: 14

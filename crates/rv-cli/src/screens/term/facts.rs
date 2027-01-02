@@ -145,7 +145,11 @@ impl Facts {
     fn idle(&self, session: &Session, one: &BoxFacts) -> Job {
         // As if its key was used at its start, and without the key.
         let mut session = session.clone();
-        session.items.push((one.began, session.key.clone(), Item::Key(String::new())));
+        session.items.push((
+            one.began,
+            session.key.clone(),
+            Item::Key(String::new(), (String::new(), String::new()), 0),
+        ));
         let mut jobs = split(&session, one.began);
         let mut job = jobs.remove(0);
         (job.ended, job.keys) = (one.ended, Vec::new());
@@ -175,7 +179,7 @@ impl Facts {
         }
         let who = log::who(entry);
         // A key goes out for whoever works at that moment.
-        let by_time = matches!(entry.event, Event::KeyUsed { .. });
+        let by_time = matches!(entry.event, Event::KeyUsed { .. } | Event::Reached { .. });
         if by_time || matches!(entry.event, Event::Served { .. }) && entry.session.is_none() {
             let last = |one: &Session| one.items.last().map(|(at, ..)| *at);
             let near = sessions.all.iter().enumerate().filter(|(_, one)| {
@@ -219,7 +223,10 @@ impl Facts {
     /// An entry as a part of a job. `in_box` is the box that it is from.
     fn item(&self, entry: &Entry, from: &Path, in_box: Option<&String>) -> Option<Item> {
         Some(match &entry.event {
-            Event::KeyUsed { key, .. } => Item::Key(name_of_key(key)),
+            Event::KeyUsed { key, to, times, .. } => {
+                Item::Key(name_of_key(key), (key.clone(), to.clone()), *times)
+            }
+            Event::Reached { to, times } => Item::Site(to.clone(), *times),
             Event::Asked { words } => Item::Asked(words.clone()),
             Event::Waits { words } => Item::Waits(words.clone()),
             Event::Answered { words, busy, failed } => {
@@ -301,6 +308,7 @@ impl Facts {
             }
             Event::BoxEnded { .. }
             | Event::KeyUsed { .. }
+            | Event::Reached { .. }
             | Event::Asked { .. }
             | Event::Ended { .. }
             | Event::Waits { .. }

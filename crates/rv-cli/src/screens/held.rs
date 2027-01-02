@@ -73,7 +73,7 @@ fn why(all: &[Waiting]) -> String {
     format!("{brought}, and rv kept {them} aside.")
 }
 
-fn as_json(one: &Waiting) -> serde_json::Value {
+pub(super) fn as_json(one: &Waiting) -> serde_json::Value {
     let stands = match one.stands() {
         Stands::Nothing => "nothing",
         Stands::Same => "the same",

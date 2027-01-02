@@ -89,6 +89,10 @@ pub(super) struct Job {
     pub(super) files: Vec<Changed>,
     /// The keys it used, or was lent.
     pub(super) keys: Vec<String>,
+    /// How often each key went to each host: `(key, host)`.
+    pub(super) key_uses: Vec<((String, String), u32)>,
+    /// The sites it reached through rv, and how often.
+    pub(super) sites: Vec<(String, u32)>,
     /// Whether the last tests passed, and when that was.
     pub(super) tests: Option<(bool, Timestamp)>,
     pub(super) commits: usize,

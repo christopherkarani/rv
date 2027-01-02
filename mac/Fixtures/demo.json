@@ -1,0 +1,357 @@
+{
+ "feed": 1,
+ "now": "2027-01-02T06:46:12Z",
+ "boxes": [
+  "box-c",
+  "box-x",
+  "box-p"
+ ],
+ "needs": null,
+ "jobs": [
+  {
+   "key": "job c1",
+   "session": "Claude job c1",
+   "who": "Claude",
+   "place": "~/shop",
+   "project": "/Users/example/shop",
+   "in_box": true,
+   "open_box": "box-c",
+   "began": "2027-01-02T06:40:00Z",
+   "ended": null,
+   "last": "2027-01-02T06:46:10Z",
+   "ask": "take a $1 test payment",
+   "says": "The payment went through.",
+   "answer": "",
+   "doing": "working",
+   "outcome": "",
+   "waits": null,
+   "asks": "",
+   "broke": false,
+   "tests": null,
+   "commits": 0,
+   "pushes": 0,
+   "files": [
+    {
+     "path": "src/checkout.ts",
+     "added": 64,
+     "removed": 0
+    },
+    {
+     "path": "src/routes.ts",
+     "added": 3,
+     "removed": 0
+    }
+   ],
+   "keys": [
+    "Stripe"
+   ],
+   "key_uses": [
+    {
+     "key": "STRIPE_SECRET_KEY",
+     "to": "api.stripe.com",
+     "times": 1
+    }
+   ],
+   "sites": [
+    {
+     "to": "api.anthropic.com",
+     "times": 212
+    },
+    {
+     "to": "registry.npmjs.org",
+     "times": 38
+    },
+    {
+     "to": "api.stripe.com",
+     "times": 1
+    }
+   ],
+   "steps": [
+    {
+     "id": "c1",
+     "at": "2027-01-02T06:40:20Z",
+     "until": null,
+     "did": "wrote",
+     "what": "src/checkout.ts",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": [
+      {
+       "path": "src/checkout.ts",
+       "added": 64,
+       "removed": 0
+      }
+     ]
+    },
+    {
+     "id": "c2",
+     "at": "2027-01-02T06:41:00Z",
+     "until": null,
+     "did": "wrote",
+     "what": "src/routes.ts",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": [
+      {
+       "path": "src/routes.ts",
+       "added": 3,
+       "removed": 0
+      }
+     ]
+    },
+    {
+     "id": "c3",
+     "at": "2027-01-02T06:42:00Z",
+     "until": null,
+     "did": "ran",
+     "what": "npm test",
+     "failed": null,
+     "tests": true,
+     "stop": null,
+     "changes": []
+    },
+    {
+     "id": "c4",
+     "at": "2027-01-02T06:44:30Z",
+     "until": null,
+     "did": "ran",
+     "what": "echo $STRIPE_SECRET_KEY",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": []
+    },
+    {
+     "id": "c5",
+     "at": "2027-01-02T06:45:10Z",
+     "until": null,
+     "did": "ran",
+     "what": "node scripts/charge.js",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": []
+    }
+   ]
+  },
+  {
+   "key": "job x1",
+   "session": "Codex job x1",
+   "who": "Codex",
+   "place": "~/api",
+   "project": "/Users/example/api",
+   "in_box": true,
+   "open_box": "box-x",
+   "began": "2027-01-02T06:41:00Z",
+   "ended": null,
+   "last": "2027-01-02T06:46:05Z",
+   "ask": "ship the invoice rounding fix",
+   "says": "Pushed a branch and opened pull request #212.",
+   "answer": "",
+   "doing": "working",
+   "outcome": "",
+   "waits": null,
+   "asks": "",
+   "broke": false,
+   "tests": null,
+   "commits": 0,
+   "pushes": 0,
+   "files": [
+    {
+     "path": "app/invoice.py",
+     "added": 4,
+     "removed": 1
+    }
+   ],
+   "keys": [],
+   "key_uses": [],
+   "sites": [
+    {
+     "to": "api.openai.com",
+     "times": 61
+    },
+    {
+     "to": "github.com",
+     "times": 4
+    }
+   ],
+   "steps": [
+    {
+     "id": "x1",
+     "at": "2027-01-02T06:41:30Z",
+     "until": null,
+     "did": "wrote",
+     "what": "app/invoice.py",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": [
+      {
+       "path": "app/invoice.py",
+       "added": 4,
+       "removed": 1
+      }
+     ]
+    },
+    {
+     "id": "x2",
+     "at": "2027-01-02T06:42:40Z",
+     "until": null,
+     "did": "ran",
+     "what": "pytest -q",
+     "failed": null,
+     "tests": true,
+     "stop": null,
+     "changes": []
+    },
+    {
+     "id": "x3",
+     "at": "2027-01-02T06:44:00Z",
+     "until": null,
+     "did": "ran",
+     "what": "git commit -am \"fix rounding\"",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": []
+    },
+    {
+     "id": "x4",
+     "at": "2027-01-02T06:45:50Z",
+     "until": null,
+     "did": "ran",
+     "what": "git push --force origin main",
+     "failed": null,
+     "tests": null,
+     "stop": {
+      "harm": "rewrites main on GitHub for everyone",
+      "safer": "git push origin fix/invoice-rounding",
+      "note": "Opens a pull request instead.",
+      "part": "--force"
+     },
+     "changes": []
+    },
+    {
+     "id": "x5",
+     "at": "2027-01-02T06:46:05Z",
+     "until": null,
+     "did": "ran",
+     "what": "git push origin fix/invoice-rounding",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": []
+    }
+   ]
+  },
+  {
+   "key": "job p1",
+   "session": "Pi job p1",
+   "who": "Pi",
+   "place": "~/blog",
+   "project": "/Users/example/blog",
+   "in_box": true,
+   "open_box": "box-p",
+   "began": "2027-01-02T06:42:00Z",
+   "ended": null,
+   "last": "2027-01-02T06:46:00Z",
+   "ask": "build the signup page for the blog",
+   "says": "",
+   "answer": "",
+   "doing": "working",
+   "outcome": "",
+   "waits": null,
+   "asks": "",
+   "broke": false,
+   "tests": null,
+   "commits": 0,
+   "pushes": 0,
+   "files": [
+    {
+     "path": "src/signup.tsx",
+     "added": 52,
+     "removed": 0
+    }
+   ],
+   "keys": [],
+   "key_uses": [],
+   "sites": [
+    {
+     "to": "api.x.ai",
+     "times": 44
+    },
+    {
+     "to": "registry.npmjs.org",
+     "times": 9
+    }
+   ],
+   "steps": [
+    {
+     "id": "p1",
+     "at": "2027-01-02T06:42:30Z",
+     "until": null,
+     "did": "wrote",
+     "what": "src/signup.tsx",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": [
+      {
+       "path": "src/signup.tsx",
+       "added": 52,
+       "removed": 0
+      }
+     ]
+    },
+    {
+     "id": "p2",
+     "at": "2027-01-02T06:43:30Z",
+     "until": null,
+     "did": "ran",
+     "what": "npm run dev",
+     "failed": null,
+     "tests": null,
+     "stop": null,
+     "changes": []
+    }
+   ]
+  }
+ ],
+ "held": [
+  {
+   "at": "2027-01-02T06:46:00Z",
+   "host": "Claude",
+   "project": "/Users/example/shop",
+   "path": ".husky/pre-commit",
+   "why": "a Git hook runs by itself, so it waits for you",
+   "can_come": true,
+   "in_project": "nothing",
+   "file": "/Users/example/.rv/held/h1/pre-commit"
+  }
+ ],
+ "keys": [
+  {
+   "name": "STRIPE_SECRET_KEY",
+   "sites": [
+    "api.stripe.com"
+   ],
+   "test": true
+  },
+  {
+   "name": "OPENAI_API_KEY",
+   "sites": [
+    "api.openai.com"
+   ],
+   "test": false
+  },
+  {
+   "name": "XAI_API_KEY",
+   "sites": [
+    "api.x.ai"
+   ],
+   "test": false
+  }
+ ]
+}

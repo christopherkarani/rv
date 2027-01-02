@@ -221,6 +221,33 @@ pub(super) fn beside(
     }
 }
 
+/// `rv app browser`: the browser of this project's first box, in rv's Mac
+/// app. The address goes to the app as one JSON line, and the app shows the
+/// page in its own window. It ends with the box or when the app lets go.
+pub(super) fn for_app(paths: &Paths) -> Result<ExitCode> {
+    person::check("watch the box's browser")?;
+    let (project, _) = project(&here()?, paths)?;
+    let Some(one) = boxes(&project, paths)?.into_iter().next() else {
+        look::data(&serde_json::json!({ "error": "No box of this project is open." }).to_string());
+        return Ok(ExitCode::from(1));
+    };
+    let interrupt = Interrupt::listen();
+    if let Some(Err(why)) = get_for_a_person(paths, &Stage::silent(), &|| !interrupt.is_typed()) {
+        look::data(&serde_json::json!({ "error": why }).to_string());
+        return Ok(ExitCode::from(1));
+    }
+    let end = shown(&one.folder, None, &interrupt, &mut |window| {
+        look::data_now(&serde_json::json!({ "window": window.address() }).to_string());
+    })?;
+    let error = match end {
+        End::Gone => "The box stopped, and its browser with it.",
+        End::Silent => "The box's browser didn't answer.",
+        _ => return Ok(ExitCode::SUCCESS),
+    };
+    look::data(&serde_json::json!({ "error": error }).to_string());
+    Ok(ExitCode::from(1))
+}
+
 /// `opens` is called once, when there is something to see.
 fn shown(
     folder: &Path,
