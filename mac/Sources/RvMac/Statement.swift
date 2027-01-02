@@ -32,8 +32,8 @@ struct Statement: Equatable {
             Row(a: key, b: "rv added it at " + Set(uses.map(\.to)).sorted().joined(separator: ", "),
                 c: Words.count(uses.reduce(0) { $0 + $1.times }, "use", "uses"))
         }.sorted { $0.a < $1.a }
-        let sites = job.sites.sorted { $0.times > $1.times }.prefix(8).map {
-            Row(a: $0.to, b: job.key_uses.contains(where: { u in u.to == $0.to }) ? "with a key rv added" : "", c: $0.times.formatted())
+        let sites = job.sites.sorted { $0.times > $1.times }.prefix(8).map { site in
+            Row(a: site.to, b: job.key_uses.contains(where: { $0.to == site.to }) ? "with a key rv added" : "", c: site.times.formatted())
         }
         let added = job.files.reduce(0) { $0 + $1.added }, removed = job.files.reduce(0) { $0 + $1.removed }
         var files: [Row] = []

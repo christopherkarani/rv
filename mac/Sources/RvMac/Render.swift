@@ -50,10 +50,11 @@ enum Render {
     struct Scene {
         let name: String
         var movements: [Movement] = []
-        var set: (AppModel) -> Void = { _ in }
-        var view: (AppModel) -> AnyView = { AnyView(ContentView(model: $0)) }
+        var set: @MainActor (AppModel) -> Void = { _ in }
+        var view: @MainActor (AppModel) -> AnyView = { AnyView(ContentView(model: $0)) }
     }
 
+    @MainActor
     static func scenes(_ feed: FeedSnapshot, now: Date) -> [Scene] {
         func box(_ who: String) -> String { feed.jobs.first { $0.who == who }.map(Wall.boxKey) ?? "" }
         let plain = [("Claude", "api.anthropic.com", 0.5), ("Codex", "api.openai.com", 0.9), ("Pi", "api.x.ai", 0.3),
