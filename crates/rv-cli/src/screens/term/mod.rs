@@ -14,6 +14,7 @@ mod boxes;
 mod brief;
 mod draw;
 mod facts;
+mod feed;
 mod jobs;
 mod last;
 mod list;
@@ -52,6 +53,8 @@ use last::Last;
 use reader::{Ask, Reader};
 use state::{Act, Deed, Sheet, Term, Toast};
 use world::{Did, Since, World, much_of};
+
+pub(super) use feed::show as feed;
 
 /// From here on a list has the picked line's facts beside it.
 const WIDE: usize = 110;

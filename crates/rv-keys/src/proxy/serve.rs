@@ -210,6 +210,9 @@ async fn open_tunnel(mut request: Request<Incoming>, shared: Arc<Shared>) -> Ans
             return say(StatusCode::BAD_GATEWAY, &format!("rv: No way to {named}: {why}.\n"));
         }
     };
+    if let Some(on_reach) = &shared.on_reach {
+        on_reach(&named);
+    }
     let upgrade = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
         if let Ok(open) = upgrade.await {

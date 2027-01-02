@@ -22,7 +22,7 @@ use rv_box::{Agent, Far, IMAGE_SIZE, Progress, ProjectCopy, Readiness, fetch, re
 use rv_browser::Browser;
 use rv_core::{App, Error, Host, Paths, Result};
 use rv_hooks::wiring::{self, above_projects};
-use rv_keys::proxy::{OnUse, Outside, Proxy, Use};
+use rv_keys::proxy::{OnReach, OnUse, Outside, Proxy, Use};
 use rv_keys::store::{self, Store};
 use rv_keys::{Lending, Loan, follow, session_environment};
 use rv_mcp::{ForBox, Inside, Servers, Sorted};
@@ -540,7 +540,12 @@ impl Start<'_> {
             servers = Some(answers);
         }
         let on_use = Self::on_use(calls);
-        let proxy = Proxy::start_for_box(loans, on_use, Outside::default(), rooms)?;
+        let reaches = Arc::clone(calls);
+        let on_reach: OnReach = Arc::new(move |host: &str| {
+            reaches.lock().unwrap_or_else(PoisonError::into_inner).reached(host);
+        });
+        let proxy =
+            Proxy::start_for_box_reaching(loans, on_use, Outside::default(), rooms, on_reach)?;
         let names = proxy
             .names()
             .ok_or_else(|| Error::NotHere("rv cannot answer the box's names.".to_owned()))?;

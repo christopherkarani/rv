@@ -57,6 +57,10 @@ pub struct Use {
 /// Told about every use of a key.
 pub type OnUse = Arc<dyn Fn(Use) + Send + Sync>;
 
+/// Told the host of every connection that a box opens through the proxy,
+/// with a key or without one.
+pub type OnReach = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// A connection from a box to a [`Room`].
 pub type Visitor = Box<dyn Stream>;
 
@@ -104,6 +108,7 @@ struct Shared {
     /// The full `Proxy-Authorization` value a client must send.
     welcome: String,
     on_use: OnUse,
+    on_reach: Option<OnReach>,
 }
 
 impl Proxy {
@@ -114,7 +119,7 @@ impl Proxy {
     /// When the port, the random password or the run's certificate cannot be
     /// made.
     pub fn start(loans: impl Into<Lending>, on_use: OnUse, world: Outside) -> Result<Self> {
-        Self::begin(loans.into(), on_use, world, None)
+        Self::begin(loans.into(), on_use, world, None, None)
     }
 
     /// The same for a box. It also answers the box's questions for names, at
@@ -130,7 +135,23 @@ impl Proxy {
         world: Outside,
         rooms: HashMap<String, Room>,
     ) -> Result<Self> {
-        Self::begin(loans.into(), on_use, world, Some(rooms))
+        Self::begin(loans.into(), on_use, world, Some(rooms), None)
+    }
+
+    /// As [`Proxy::start_for_box`], and `on_reach` hears the host of each
+    /// connection the box opens, so that rv can say which sites it reached.
+    ///
+    /// # Errors
+    ///
+    /// As [`Proxy::start`].
+    pub fn start_for_box_reaching(
+        loans: impl Into<Lending>,
+        on_use: OnUse,
+        world: Outside,
+        rooms: HashMap<String, Room>,
+        on_reach: OnReach,
+    ) -> Result<Self> {
+        Self::begin(loans.into(), on_use, world, Some(rooms), Some(on_reach))
     }
 
     fn begin(
@@ -138,6 +159,7 @@ impl Proxy {
         on_use: OnUse,
         world: Outside,
         rooms: Option<HashMap<String, Room>>,
+        on_reach: Option<OnReach>,
     ) -> Result<Self> {
         let failed = |what: &str, why: &dyn std::fmt::Display| {
             Error::NotHere(format!("rv could not {what}: {why}"))
@@ -168,6 +190,7 @@ impl Proxy {
             password: password.clone(),
             welcome: serve::basic("rv", &password),
             on_use,
+            on_reach,
         });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

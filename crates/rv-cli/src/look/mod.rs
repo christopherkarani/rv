@@ -123,6 +123,12 @@ pub(crate) fn data(line: &str) {
     let _ = writeln!(std::io::stdout().lock(), "{line}");
 }
 
+/// A line of data that goes out at once. `false` when nobody reads any more.
+pub(crate) fn data_now(line: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+}
+
 pub(crate) fn blank() {
     say("");
 }

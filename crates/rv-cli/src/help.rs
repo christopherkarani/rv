@@ -217,21 +217,32 @@ const LOOK_AND_SET_UP: [Page; 13] = [
 ];
 
 /// What the front page leaves out.
-const QUIET: [Page; 1] = [Page {
-    word: "analytics",
-    says: "the anonymous counts rv sends to its makers",
-    ways: &[
-        ("rv analytics", "whether they are sent"),
-        ("rv analytics off", "opt out, at once"),
-        ("rv analytics on", "and back in"),
-    ],
-    notes: &[
-        "Once a day: how many commands ran and were stopped, which agents and rule",
-        "packs are on, and which of rv's own commands were used. Also a first setup,",
-        "a first stop's rule, a box's start, and an uninstall.",
-        "Never a command, a path, a name or a key.",
-    ],
-}];
+const QUIET: [Page; 2] = [
+    Page {
+        word: "analytics",
+        says: "the anonymous counts rv sends to its makers",
+        ways: &[
+            ("rv analytics", "whether they are sent"),
+            ("rv analytics off", "opt out, at once"),
+            ("rv analytics on", "and back in"),
+        ],
+        notes: &[
+            "Once a day: how many commands ran and were stopped, which agents and rule",
+            "packs are on, and which of rv's own commands were used. Also a first setup,",
+            "a first stop's rule, a box's start, and an uninstall.",
+            "Never a command, a path, a name or a key.",
+        ],
+    },
+    Page {
+        word: "app",
+        says: "what rv's Mac app asks of rv",
+        ways: &[
+            ("rv app feed", "what every agent does, a JSON line at each change"),
+            ("rv app browser", "the address of the box's browser, for the app"),
+        ],
+        notes: &["Only a person can run them. The app runs them in a terminal of its own."],
+    },
+];
 
 /// The page for this word, or the front page. Whether there is one.
 pub(crate) fn show(word: Option<&str>) -> bool {

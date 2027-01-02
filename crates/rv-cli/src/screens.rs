@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use rv_box::terminal::Quiet;
 use rv_core::{Host, Paths, Result};
 
-use crate::args::{Boxes, Command, Inner};
+use crate::args::{App, Boxes, Command, Inner};
 
 pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
     // `rv test` answers from any folder, also a build folder.
@@ -59,6 +59,8 @@ pub(crate) fn show(command: Option<Command>) -> Result<ExitCode> {
             log::show(log::Wanted { most: n, stopped, all, json }, paths)
         }
         Some(Command::Term) => term::show(paths),
+        Some(Command::App { action: App::Feed }) => term::feed(paths),
+        Some(Command::App { action: App::Browser }) => browser::for_app(paths),
         Some(Command::Held { json }) => held::show(json, paths),
         Some(
             Command::Boxes { action: None, json }

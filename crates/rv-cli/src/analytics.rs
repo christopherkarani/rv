@@ -586,6 +586,8 @@ pub(crate) const fn name(command: Option<&args::Command>) -> Option<&'static str
         Rv::Agy(_) => "agy",
         Rv::Undo { .. } => "undo",
         Rv::Term => "term",
+        // The app runs it, not a person.
+        Rv::App { .. } => return None,
         Rv::Held { .. } => "held",
         Rv::Boxes { action: None | Some(args::Boxes::List { .. }), .. } => "box",
         Rv::Boxes { action: Some(args::Boxes::Close { .. }), .. } => "box_close",
